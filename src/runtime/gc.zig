@@ -954,8 +954,11 @@ pub const Allocator = struct {
 
     /// Whether enough has been allocated since the last collection to
     /// make another one due.
-    pub fn collectionDue(self: *const Allocator) bool {
-        if (self.nurseryFull()) return true;
+    pub fn collectionDue(self: *const Allocator, may_move: bool) bool {
+        // A collection that cannot move sweeps the nursery where it stands,
+        // so its bump pointers stay where they were and it still reads as
+        // full. Half a nursery handed out since is what makes the next due.
+        if (self.nurseryFull() and (may_move or self.stats.bytes_since_collection >= self.nursery_capacity / 2)) return true;
         return self.stats.bytes_since_collection > self.collect_threshold;
     }
 

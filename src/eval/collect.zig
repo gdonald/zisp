@@ -461,7 +461,7 @@ pub const NURSERY_VARIABLE = "*GC-NURSERY-BYTES*";
 /// the last cycle.
 pub fn maybeCollect(ev: *Evaluator) !void {
     applyTrigger(ev);
-    if (ev.gc_requested or ev.heap.objects.collectionDue()) {
+    if (ev.gc_requested or ev.heap.objects.collectionDue(mayMove(ev))) {
         const before = ev.heap.objects.stats.live_bytes;
         try collect(ev);
         if (verbose(ev)) {

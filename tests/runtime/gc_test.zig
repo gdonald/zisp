@@ -418,6 +418,37 @@ test "a young allocation the nursery cannot serve comes from the tenured space" 
     try testing.expect(allocator.nurseryDue());
 }
 
+fn sweptFullNursery() !gc.Allocator {
+    var allocator = newNurseryAllocator();
+    allocator.nursery_capacity = 16 * gc.CONS_BYTES;
+    const survivor = try allocator.allocCons();
+    var young: usize = 1;
+    while (young < 16) : (young += 1) _ = try allocator.allocCons();
+    _ = allocator.mark(@intFromPtr(survivor.ptr));
+    allocator.sweep(.nursery, null);
+    return allocator;
+}
+
+test "a full nursery swept where it stands is not due for a collection that cannot move" {
+    var allocator = try sweptFullNursery();
+    defer allocator.deinit();
+    try testing.expect(allocator.nurseryFull());
+    try testing.expect(!allocator.collectionDue(false));
+}
+
+test "a full nursery swept where it stands is due for a collection that can move" {
+    var allocator = try sweptFullNursery();
+    defer allocator.deinit();
+    try testing.expect(allocator.collectionDue(true));
+}
+
+test "a full nursery swept where it stands is due again once half a nursery is handed out" {
+    var allocator = try sweptFullNursery();
+    defer allocator.deinit();
+    while (allocator.stats.bytes_since_collection < 8 * gc.CONS_BYTES) _ = try allocator.allocCons();
+    try testing.expect(allocator.collectionDue(false));
+}
+
 test "a tenured allocation is never served out of the nursery" {
     var allocator = newNurseryAllocator();
     defer allocator.deinit();

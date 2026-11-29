@@ -78,11 +78,17 @@ fn imagPart(v: Value) Value {
 }
 
 /// `eql`, plus structural comparison of conses and strings.
-pub fn equal(a: Value, b: Value) bool {
-    if (eql(a, b)) return true;
-    if (a.isCons() and b.isCons()) {
-        return equal(heap.car(a), heap.car(b)) and equal(heap.cdr(a), heap.cdr(b));
+pub fn equal(first: Value, second: Value) bool {
+    // The cdr is walked in a loop, so a long list does not use the stack.
+    var a = first;
+    var b = second;
+    while (a.isCons() and b.isCons()) {
+        if (a.equalsRaw(b)) return true;
+        if (!equal(heap.car(a), heap.car(b))) return false;
+        a = heap.cdr(a);
+        b = heap.cdr(b);
     }
+    if (eql(a, b)) return true;
     if (heap.isString(a) and heap.isString(b)) {
         return std.mem.eql(u32, heap.asString(a).constSlice(), heap.asString(b).constSlice());
     }

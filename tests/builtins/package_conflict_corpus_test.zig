@@ -60,7 +60,5 @@ test "every form in the package conflict corpus evaluates to T" {
             return error.TestUnexpectedResult;
         }
     }
-    // The roadmap asks for fifteen cases; the corpus carries more.
-    try testing.expect(checked >= 15);
-    try testing.expectEqual(@as(u32, 26), checked);
+    try testing.expectEqual(@as(u32, 36), checked);
 }

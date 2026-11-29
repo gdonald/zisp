@@ -495,6 +495,7 @@ driver reports when nothing catches it."
         ((typep condition 'control-error) 'ControlError)
         ((typep condition 'unbound-variable) 'UnboundVariable)
         ((typep condition 'undefined-function) 'UnboundFunction)
+        ((typep condition 'package-error) 'PackageError)
         (t 'ProgramError)))
 
 (defun %unbound-variable (name)

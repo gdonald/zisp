@@ -87,7 +87,7 @@ test "make-package rejects an unknown option" {
 test "make-package rejects an odd option list" {
     const fx = try Fixture.init(testing.allocator);
     defer fx.deinit(testing.allocator);
-    try testing.expectError(error.WrongArgCount, fx.run("(make-package \"MINE\" :use)"));
+    try testing.expectError(error.ProgramError, fx.run("(make-package \"MINE\" :use)"));
 }
 
 test "find-package accepts strings, symbols, keywords, and packages" {
@@ -111,10 +111,15 @@ test "package-name of a deleted package is nil" {
     try fx.runPrints("(let ((p (find-package \"GONE\"))) (list (delete-package p) (package-name p)))", "(T NIL)");
 }
 
-test "delete-package returns nil for an unknown or already deleted package" {
+test "delete-package of a name no package has signals a package error" {
     const fx = try Fixture.init(testing.allocator);
     defer fx.deinit(testing.allocator);
-    try fx.runPrints("(delete-package \"NOPE\")", "NIL");
+    try testing.expectError(error.PackageError, fx.run("(delete-package \"NOPE\")"));
+}
+
+test "delete-package returns nil for an already deleted package" {
+    const fx = try Fixture.init(testing.allocator);
+    defer fx.deinit(testing.allocator);
     _ = try fx.run("(make-package \"GONE\")");
     try fx.runPrints("(let ((p (find-package \"GONE\"))) (delete-package p) (delete-package p))", "NIL");
 }

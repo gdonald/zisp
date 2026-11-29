@@ -15,6 +15,24 @@ them without a prefix.
 A character is a string designator, so `(find-package #\Z)` finds the
 package named `Z`.
 
+## Correctable errors
+
+These signal a `package-error` with a `continue` restart:
+
+| Operation | Error | What `continue` does |
+| --- | --- | --- |
+| `make-package` | the name is taken | returns the package that has it |
+| `make-package` | a nickname is taken | leaves that nickname out |
+| `delete-package` | no package has the name | returns `nil` |
+| `delete-package` | other packages use it | has them stop using it, then deletes it |
+| `import` | a different symbol of that name is accessible | leaves the symbol out |
+| `defpackage` | `:import-from` or `:shadowing-import-from` names a missing symbol | leaves the symbol out |
+
+`defpackage` signals a `program-error` when it is given `:size` or
+`:documentation` twice, when a name appears in more than one of
+`:shadow`, `:shadowing-import-from`, `:import-from` and `:intern`, and
+when a name is in both `:intern` and `:export`.
+
 ## Compiling a file
 
 `compile-file` evaluates a file's `in-package` and `defpackage` forms as

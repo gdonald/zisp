@@ -25,9 +25,14 @@ fn boolv(b: bool) Value {
 }
 
 pub fn registerPackages(ev: *Evaluator) !void {
+    // The boot files use these natives as they stand, and `symbols.lisp`
+    // puts the standard names on Lisp functions that signal the
+    // correctable errors and then call the `%` names.
     _ = try ev.defineNative("MAKE-PACKAGE", &makePackageFn);
+    _ = try ev.defineNative("%MAKE-PACKAGE", &makePackageFn);
     _ = try ev.defineNative("FIND-PACKAGE", &findPackageFn);
     _ = try ev.defineNative("DELETE-PACKAGE", &deletePackageFn);
+    _ = try ev.defineNative("%DELETE-PACKAGE", &deletePackageFn);
     _ = try ev.defineNative("PACKAGE-NAME", &packageNameFn);
     _ = try ev.defineNative("PACKAGE-NICKNAMES", &packageNicknamesFn);
     _ = try ev.defineNative("PACKAGE-USE-LIST", &packageUseListFn);
@@ -41,6 +46,7 @@ pub fn registerPackages(ev: *Evaluator) !void {
     _ = try ev.defineNative("EXPORT", &exportFn);
     _ = try ev.defineNative("UNEXPORT", &unexportFn);
     _ = try ev.defineNative("IMPORT", &importFn);
+    _ = try ev.defineNative("%IMPORT", &importFn);
     _ = try ev.defineNative("SHADOW", &shadowFn);
     _ = try ev.defineNative("SHADOWING-IMPORT", &shadowingImportFn);
     _ = try ev.defineNative("USE-PACKAGE", &usePackageFn);
@@ -157,10 +163,6 @@ fn findPackageFn(p: *anyopaque, args: []const Value) Error!Value {
 fn deletePackageFn(p: *anyopaque, args: []const Value) Error!Value {
     const ev = evaluator(p);
     if (args.len != 1) return Error.WrongArgCount;
-    if (!package_mod.isPackage(args[0])) {
-        const name = try special_forms.stringDesignator(ev.heap.allocator, args[0]);
-        if (ev.interner.registry.find(name) == null) return value.NIL;
-    }
     const pkg = try special_forms.resolvePackage(ev, args[0]);
     if (pkg.deleted) return value.NIL;
     // A symbol the package was home to has no home package from here on
@@ -362,6 +364,8 @@ fn exportFn(p: *anyopaque, args: []const Value) Error!Value {
 
 fn unexportOne(ctx: PackageOp, sym: Value) Error!void {
     const name = symbol_mod.symbol(sym).name;
+    const found = ctx.pkg.findSymbol(name) orelse return Error.PackageError;
+    if (!found.sym.equalsRaw(sym)) return Error.PackageError;
     if (!ctx.pkg.external.contains(name)) return;
     _ = ctx.pkg.external.remove(name);
     try ctx.pkg.addInternal(name, sym);

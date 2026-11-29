@@ -892,92 +892,36 @@ KEYS unless the first :allow-other-keys among them is true."
              (setf ,place ,new)))))))
 
 (defmacro do-symbols ((var &optional (package '*package*) result) &body body)
-  `(progn
-     (dolist-over (,var (%package-symbols ,package "PRESENT")) ,@body)
-     (dolist-over (,var (%package-symbols ,package "INHERITED")) ,@body)
-     ,result))
+  (%do-symbols-expansion var `(%accessible-symbols ,package) result body))
 
 (defmacro do-external-symbols ((var &optional (package '*package*) result) &body body)
-  `(progn
-     (dolist-over (,var (%package-symbols ,package "EXTERNAL")) ,@body)
-     ,result))
+  (%do-symbols-expansion var `(%package-symbols ,package "EXTERNAL") result body))
 
 (defmacro do-all-symbols ((var &optional result) &body body)
-  `(progn
-     (dolist-over (,var (%all-symbols)) ,@body)
-     ,result))
+  (%do-symbols-expansion var '(%all-symbols) result body))
 
-;; The walking half of the do-symbols family, so each of them is one line
-;; of iteration rather than its own tagbody.
-(defmacro dolist-over ((var list) &body body)
-  (let ((rest (gensym)))
-    `(let ((,rest ,list))
-       (tagbody
-        step
-          (when ,rest
-            (let ((,var (car ,rest)))
-              ,@body)
-            (setq ,rest (cdr ,rest))
-            (go step))))))
+(defun %accessible-symbols (package)
+  (append (%package-symbols package "PRESENT") (%package-symbols package "INHERITED")))
 
-(defun %designator-name (thing)
-  (cond ((stringp thing) thing)
-        ((symbolp thing) (symbol-name thing))
-        ((characterp thing) (string thing))
-        (t (error "not a string designator"))))
-
-(defun %defpackage-option (option package-name)
-  "One defpackage option as the form that carries it out."
-  (let ((key (car option))
-        (args (cdr option)))
-    (cond
-      ((eq key :use)
-       (list 'use-package (list 'quote (mapcar #'%designator-name args)) package-name))
-      ((eq key :nicknames)
-       (list '%add-nicknames (list 'quote (mapcar #'%designator-name args)) package-name))
-      ((eq key :shadow)
-       (list 'shadow (list 'quote (mapcar #'%designator-name args)) package-name))
-      ((eq key :intern)
-       (list '%intern-all (list 'quote (mapcar #'%designator-name args)) package-name))
-      ((eq key :export)
-       (list '%export-names (list 'quote (mapcar #'%designator-name args)) package-name))
-      ((eq key :shadowing-import-from)
-       (list '%shadowing-import-from
-             (%designator-name (car args))
-             (list 'quote (mapcar #'%designator-name (cdr args)))
-             package-name))
-      ((eq key :import-from)
-       (list '%import-from
-             (%designator-name (car args))
-             (list 'quote (mapcar #'%designator-name (cdr args)))
-             package-name))
-      ((eq key :documentation) nil)
-      ((eq key :size) nil)
-      (t (error "unknown defpackage option")))))
-
-(defun %intern-all (names package)
-  (dolist-over (n names) (intern n package))
-  nil)
-
-(defun %export-names (names package)
-  (dolist-over (n names) (export (list (intern n package)) package))
-  nil)
-
-(defun %import-from (from names package)
-  (dolist-over (n names) (import (list (find-symbol n from)) package))
-  nil)
-
-(defun %shadowing-import-from (from names package)
-  (dolist-over (n names) (shadowing-import (list (find-symbol n from)) package))
-  nil)
-
-(defmacro defpackage (name &rest options)
-  (let ((package-name (%designator-name name)))
-    `(progn
-       (unless (find-package ,package-name)
-         (make-package ,package-name :use nil))
-       ,@(mapcar (lambda (option) (%defpackage-option option package-name)) options)
-       (find-package ,package-name))))
+;; The body is a tagbody inside a block named nil, and RESULT is evaluated
+;; with VAR bound to nil under the body's declarations.
+(defun %do-symbols-expansion (var symbols result body)
+  (let ((rest (gensym "REST"))
+        (next (gensym "NEXT"))
+        (declarations (%leading-declares body)))
+    `(block nil
+       (let ((,rest ,symbols))
+         (tagbody
+          ,next
+            (when ,rest
+              (let ((,var (car ,rest)))
+                ,@declarations
+                (tagbody ,@(%strip-declares body)))
+              (setq ,rest (cdr ,rest))
+              (go ,next))))
+       (let ((,var nil))
+         ,@declarations
+         ,result))))
 
 (defmacro with-open-file ((var filespec &rest options) &body body)
   `(let ((,var (open ,filespec ,@options)))

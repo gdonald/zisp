@@ -208,3 +208,76 @@
 ;; 25. A symbol's home package is where it was first interned.
 (let ((p (fresh "T25")))
   (eq (symbol-package (intern "X" p)) p))
+
+;; 26. Continuing from an import conflict leaves the symbol out.
+(let ((source (exporting "T26A" "X"))
+      (target (fresh "T26B")))
+  (let ((resident (intern "X" target)))
+    (handler-bind ((package-error #'continue))
+      (import (list (find-symbol "X" source)) target))
+    (eq (find-symbol "X" target) resident)))
+
+;; 27. Making a package whose name is taken can be continued, which
+;;     returns the package that has the name.
+(let ((p (fresh "T27")))
+  (eq (handler-bind ((package-error #'continue)) (make-package "T27"))
+      p))
+
+;; 28. Making a package with a nickname that is taken can be continued,
+;;     which leaves the nickname out.
+(progn
+  (fresh "T28A")
+  (when (find-package "T28B") (delete-package "T28B"))
+  (let ((p (handler-bind ((package-error #'continue))
+             (make-package "T28B" :nicknames '("T28A" "T28C") :use nil))))
+    (equal (package-nicknames p) '("T28C"))))
+
+;; 29. Deleting a package no package has the name of can be continued,
+;;     which returns nil.
+(progn
+  (when (find-package "T29") (delete-package "T29"))
+  (null (handler-bind ((package-error #'continue)) (delete-package "T29"))))
+
+;; 30. Deleting a used package can be continued, which has its users stop
+;;     using it.
+(let ((used (fresh "T30A"))
+      (user (fresh "T30B")))
+  (use-package used user)
+  (and (handler-bind ((package-error #'continue)) (delete-package used))
+       (null (package-use-list user))))
+
+;; 31. unexport of a symbol the package cannot see is a package-error.
+(let ((p (fresh "T31")))
+  (signals-package-error (lambda () (unexport (make-symbol "X") p))))
+
+;; 32. defpackage with an :import-from name the package does not have
+;;     can be continued, which leaves the name out.
+(progn
+  (fresh "T32A")
+  (when (find-package "T32B") (delete-package "T32B"))
+  (let ((p (handler-bind ((package-error #'continue))
+             (eval '(defpackage "T32B" (:use) (:import-from "T32A" "MISSING"))))))
+    (null (find-symbol "MISSING" p))))
+
+;; 33. defpackage signals a program-error for a name both shadowed and
+;;     interned, and for a second :documentation.
+(and (typep (nth-value 1 (ignore-errors (macroexpand-1 '(defpackage "T33" (:shadow "X") (:intern "X")))))
+            'program-error)
+     (typep (nth-value 1 (ignore-errors (macroexpand-1 '(defpackage "T33" (:documentation "a") (:documentation "b")))))
+            'program-error))
+
+;; 34. defpackage keeps its :documentation as the package's documentation.
+(progn
+  (when (find-package "T34") (delete-package "T34"))
+  (let ((p (eval '(defpackage "T34" (:use) (:documentation "Report helpers.")))))
+    (equal (documentation p t) "Report helpers.")))
+
+;; 35. The do-symbols body is a tagbody, and the result form sees the
+;;     variable bound to nil.
+(let ((p (exporting "T35" "X"))
+      (seen nil))
+  (and (null (do-external-symbols (s p seen)
+               (go skip)
+               (push s seen)
+               skip))
+       (null (do-symbols (s p s)))))

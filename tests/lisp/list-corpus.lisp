@@ -85,3 +85,6 @@
 (let ((n (list 1 2 3)))
   (setf (rest n) '(:tail))
   (equal n '(1 :tail)))
+(let ((long (make-list 1000000 :initial-element 'a)))
+  (and (equal long (copy-list long))
+       (not (equal long (append (butlast long) '(b))))))

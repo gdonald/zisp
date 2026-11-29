@@ -200,7 +200,10 @@ pub fn stringDesignator(allocator: std.mem.Allocator, v: Value) Error![]const u8
 /// Resolve a package designator to a live package, or signal.
 pub fn resolvePackage(ev: *Evaluator, v: Value) Error!*package_mod.Package {
     if (package_mod.isPackage(v)) return package_mod.asPackage(v);
-    const name = try stringDesignator(ev.heap.allocator, v);
+    const name = stringDesignator(ev.heap.allocator, v) catch |err| return switch (err) {
+        Error.TypeError => ev.typeMismatch(v, "PACKAGE"),
+        else => err,
+    };
     return ev.interner.registry.find(name) orelse Error.NoSuchPackage;
 }
 
