@@ -130,12 +130,7 @@ fn hashTablePFn(p: *anyopaque, args: []const Value) Error!Value {
 
 /// Index of the live entry holding `key`, or null.
 pub fn findEntry(table: *heap.HeapHashTable, key: Value) ?u32 {
-    const bucket = table.buckets.get(equality.hash(table.hash_test, key)) orelse return null;
-    for (bucket.items) |index| {
-        const entry = table.entries.items[index];
-        if (entry.live and equality.matches(table.hash_test, entry.key, key)) return index;
-    }
-    return null;
+    return equality.findTableEntry(table, key);
 }
 
 fn gethashFn(p: *anyopaque, args: []const Value) Error!Value {

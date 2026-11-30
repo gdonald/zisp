@@ -3,7 +3,7 @@
 ;; Restarts:
 ;;   0: [ABORT] Return to the top level.
 Debug> ;; Debugger entered on TYPE-ERROR:
-;;   An argument is not of the type the function needs.
+;;   10 is not of type LIST.
 ;; Restarts:
 ;;   0: [ABORT] Return to debug level 1.
 ;;   1: [ABORT] Return to the top level.

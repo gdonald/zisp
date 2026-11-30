@@ -78,6 +78,10 @@
 (defmacro prog2 (first-form second-form &body body)
   `(progn ,first-form (prog1 ,second-form ,@body)))
 
+(defun %clause-body (clause)
+  "The forms of a case or typecase clause, which give NIL when there are none."
+  (if (cdr clause) (cdr clause) '(nil)))
+
 (defmacro case (keyform &rest clauses)
   (let ((tmp (gensym)))
     `(let ((,tmp ,keyform))
@@ -88,12 +92,21 @@
                   (error "CASE clause is not a list: ~s" clause)
                   (let ((keys (car clause)))
                     (if (or (eq keys 't) (eq keys 'otherwise))
-                        `(t ,@(cdr clause))
+                        `(t ,@(%clause-body clause))
                         (if (listp keys)
                             `((or ,@(mapcar (lambda (key) `(eql ,tmp ',key)) keys))
-                              ,@(cdr clause))
-                            `((eql ,tmp ',keys) ,@(cdr clause)))))))
+                              ,@(%clause-body clause))
+                            `((eql ,tmp ',keys) ,@(%clause-body clause)))))))
             clauses)))))
+
+(defun %keys-as-lists (clauses)
+  "Clauses whose key is T or OTHERWISE rewritten to list that symbol, since
+ecase and ccase take those symbols as keys and have no otherwise clause."
+  (mapcar (lambda (clause)
+            (if (and (consp clause) (or (eq (car clause) 't) (eq (car clause) 'otherwise)))
+                (cons (list (car clause)) (cdr clause))
+                clause))
+          clauses))
 
 (defun %case-keys (clauses)
   "Every key the clauses of a `case` name, for the type a ccase error expects."
@@ -106,7 +119,7 @@
   (let ((tmp (gensym)))
     `(let ((,tmp ,keyform))
        (case ,tmp
-         ,@clauses
+         ,@(%keys-as-lists clauses)
          (otherwise (error 'type-error
                            :datum ,tmp
                            :expected-type '(member ,@(%case-keys clauses))))))))
@@ -122,7 +135,7 @@
            (case ,current
              ,@(mapcar (lambda (clause)
                          `(,(car clause) (return-from ,block (progn ,@(cdr clause)))))
-                       clauses))
+                       (%keys-as-lists clauses)))
            (restart-case
                (error 'type-error
                       :datum ,current
@@ -142,8 +155,8 @@
               (if (atom clause)
                   (error "TYPECASE clause is not a list: ~s" clause)
                   (if (or (eq (car clause) 't) (eq (car clause) 'otherwise))
-                      `(t ,@(cdr clause))
-                      `((typep ,tmp ',(car clause)) ,@(cdr clause)))))
+                      `(t ,@(%clause-body clause))
+                      `((typep ,tmp ',(car clause)) ,@(%clause-body clause)))))
             clauses)))))
 
 (defmacro etypecase (keyform &rest clauses)
@@ -184,15 +197,27 @@
 
 (defun get-setf-expansion (place &optional env)
   (if (symbolp place)
-      (let ((store (gensym)))
-        (values nil nil (list store) `(setq ,place ,store) place))
-      (let ((expander (get (car place) '%setf-expander)))
+      (multiple-value-bind (expansion expanded) (macroexpand-1 place env)
+        (if expanded
+            (get-setf-expansion expansion env)
+            (let ((store (gensym)))
+              (values nil nil (list store) `(setq ,place ,store) place))))
+      (let ((expander (and (not (%local-macro-p (car place) env))
+                           (get (car place) '%setf-expander))))
         (if expander
             (funcall expander place env)
             (multiple-value-bind (expansion expanded) (macroexpand-1 place env)
               (if expanded
                   (get-setf-expansion expansion env)
                   (%setf-function-expansion place)))))))
+
+(defun %local-macro-p (name env)
+  "True when NAME names a macrolet macro in ENV, which shadows a global
+setf expander for NAME."
+  (and env
+       (symbolp name)
+       (let ((local (macro-function name env)))
+         (and local (not (eq local (macro-function name)))))))
 
 (defun %setf-function-expansion (place)
   "CLHS 5.1.2.9: a place with no expander that is not a macro form is a
@@ -203,27 +228,31 @@ call to the function named `(setf accessor)`, given the new value first."
             `(funcall #'(setf ,(car place)) ,store ,@temps)
             `(,(car place) ,@temps))))
 
-(defun %setf-expand-1 (place val-form)
-  (if (symbolp place)
+(defun %variable-place-p (place env)
+  "True when PLACE is a variable and not a symbol macro."
+  (and (symbolp place) (not (nth-value 1 (macroexpand-1 place env)))))
+
+(defun %setf-expand-1 (place val-form env)
+  (if (%variable-place-p place env)
       `(setq ,place ,val-form)
       (multiple-value-bind (temps vals stores store-form access-form)
-          (get-setf-expansion place)
+          (get-setf-expansion place env)
         (declare (ignore access-form))
         `(let* ,(%pair-lists temps vals)
            (multiple-value-bind ,stores ,val-form
              ,store-form)))))
 
-(defun %setf-pairs (pairs)
+(defun %setf-pairs (pairs env)
   (if (null pairs)
       nil
-      (cons (%setf-expand-1 (car pairs) (cadr pairs))
-            (%setf-pairs (cddr pairs)))))
+      (cons (%setf-expand-1 (car pairs) (cadr pairs) env)
+            (%setf-pairs (cddr pairs) env))))
 
-(defmacro setf (&rest pairs)
+(defmacro setf (&environment env &rest pairs)
   (cond ((null pairs) nil)
         ((null (cdr pairs)) (error "odd number of arguments to SETF"))
-        ((null (cddr pairs)) (%setf-expand-1 (car pairs) (cadr pairs)))
-        (t `(progn ,@(%setf-pairs pairs)))))
+        ((null (cddr pairs)) (%setf-expand-1 (car pairs) (cadr pairs) env))
+        (t `(progn ,@(%setf-pairs pairs env)))))
 
 (defun %make-short-setf-expander (accessor update)
   (lambda (place env)
@@ -243,6 +272,14 @@ call to the function named `(setf accessor)`, given the new value first."
               (funcall expansion-fn temps store-syms)
               `(,accessor ,@temps)))))
 
+(defun %body-in-block (name body)
+  "BODY with its docstring and declarations first and its forms inside a
+block named NAME."
+  (if (or (and (consp (car body)) (eq (car (car body)) 'declare))
+          (and (stringp (car body)) (cdr body)))
+      (cons (car body) (%body-in-block name (cdr body)))
+      (list (list* 'block name body))))
+
 (defmacro defsetf (accessor second &rest rest)
   (if (symbolp second)
       `(progn
@@ -254,13 +291,13 @@ call to the function named `(setf accessor)`, given the new value first."
                                           (lambda (%temps %stores)
                                             (destructuring-bind ,second %temps
                                               (destructuring-bind ,(car rest) %stores
-                                                ,@(cdr rest))))))
+                                                ,@(%body-in-block accessor (cdr rest)))))))
          ',accessor)))
 
 (defmacro define-setf-expander (accessor lambda-list &body body)
   (let ((expander (gensym)))
     `(progn
-       (defmacro ,expander ,lambda-list ,@body)
+       (defmacro ,expander ,lambda-list ,@(%body-in-block accessor body))
        (%put ',accessor '%setf-expander (macro-function ',expander))
        ',accessor)))
 
@@ -334,25 +371,25 @@ call to the function named `(setf accessor)`, given the new value first."
 
 ;; --- place-modifying macros ---
 
-(defmacro push (item place)
-  (if (symbolp place)
+(defmacro push (item place &environment env)
+  (if (%variable-place-p place env)
       `(setq ,place (cons ,item ,place))
       (multiple-value-bind (temps vals stores store-form access-form)
-          (get-setf-expansion place)
+          (get-setf-expansion place env)
         (let ((item-temp (gensym)))
           `(let* ((,item-temp ,item)
                   ,@(%pair-lists temps vals)
                   (,(car stores) (cons ,item-temp ,access-form)))
              ,store-form)))))
 
-(defmacro pop (place)
-  (if (symbolp place)
+(defmacro pop (place &environment env)
+  (if (%variable-place-p place env)
       (let ((old (gensym)))
         `(let ((,old ,place))
            (setq ,place (cdr ,old))
            (car ,old)))
       (multiple-value-bind (temps vals stores store-form access-form)
-          (get-setf-expansion place)
+          (get-setf-expansion place env)
         (let ((old (gensym)))
           `(let* (,@(%pair-lists temps vals)
                   (,old ,access-form)
@@ -369,17 +406,17 @@ call to the function named `(setf accessor)`, given the new value first."
 
 ;; member keys only the list elements, so pushnew keys the item itself
 ;; before the membership test (adjoin semantics, CLHS 5.1.2.5).
-(defmacro pushnew (item place &rest keys)
+(defmacro pushnew (&environment env item place &rest keys)
   (let* ((keyfn (%getf-form keys :key))
          (item-temp (gensym))
          (probe (if keyfn `(funcall ,keyfn ,item-temp) item-temp)))
-    (if (symbolp place)
+    (if (%variable-place-p place env)
         `(let ((,item-temp ,item))
            (if (member ,probe ,place ,@keys)
                ,place
                (setq ,place (cons ,item-temp ,place))))
         (multiple-value-bind (temps vals stores store-form access-form)
-            (get-setf-expansion place)
+            (get-setf-expansion place env)
           (let ((list-temp (gensym)))
             `(let* ((,item-temp ,item)
                     ,@(%pair-lists temps vals)
@@ -389,30 +426,30 @@ call to the function named `(setf accessor)`, given the new value first."
                    (let ((,(car stores) (cons ,item-temp ,list-temp)))
                      ,store-form))))))))
 
-(defmacro incf (place &optional (delta 1))
-  (if (symbolp place)
+(defmacro incf (place &optional (delta 1) &environment env)
+  (if (%variable-place-p place env)
       `(setq ,place (+ ,place ,delta))
       (multiple-value-bind (temps vals stores store-form access-form)
-          (get-setf-expansion place)
+          (get-setf-expansion place env)
         `(let* (,@(%pair-lists temps vals)
                 (,(car stores) (+ ,access-form ,delta)))
            ,store-form))))
 
-(defmacro decf (place &optional (delta 1))
-  (if (symbolp place)
+(defmacro decf (place &optional (delta 1) &environment env)
+  (if (%variable-place-p place env)
       `(setq ,place (- ,place ,delta))
       (multiple-value-bind (temps vals stores store-form access-form)
-          (get-setf-expansion place)
+          (get-setf-expansion place env)
         `(let* (,@(%pair-lists temps vals)
                 (,(car stores) (- ,access-form ,delta)))
            ,store-form))))
 
 ;; --- psetf, rotatef, shiftf, multiple-value-setq ---
 
-(defun %place-expansions (places)
-  (mapcar (lambda (place) (multiple-value-list (get-setf-expansion place))) places))
+(defun %place-expansions (places env)
+  (mapcar (lambda (place) (multiple-value-list (get-setf-expansion place env))) places))
 
-(defmacro psetf (&rest pairs)
+(defmacro psetf (&environment env &rest pairs)
   "Every place's subforms and its new value are evaluated left to right,
 and only then are the places stored into."
   (when (oddp (length pairs))
@@ -420,7 +457,7 @@ and only then are the places stored into."
   (let ((steps nil))
     (do ((walk pairs (cddr walk)))
         ((null walk))
-      (push (cons (multiple-value-list (get-setf-expansion (car walk))) (cadr walk)) steps))
+      (push (cons (multiple-value-list (get-setf-expansion (car walk) env)) (cadr walk)) steps))
     (setq steps (nreverse steps))
     (let ((body `(progn ,@(mapcar (lambda (step) (nth 3 (car step))) steps) nil)))
       (dolist (step (reverse steps) body)
@@ -429,10 +466,10 @@ and only then are the places stored into."
           (setq body `(let* ,(%pair-lists temps vals)
                         (multiple-value-bind ,stores ,value ,body))))))))
 
-(defmacro rotatef (&rest places)
+(defmacro rotatef (&environment env &rest places)
   (if (null places)
       nil
-      (let* ((expansions (%place-expansions places))
+      (let* ((expansions (%place-expansions places env))
              (bindings (mapcan (lambda (e) (%pair-lists (first e) (second e))) expansions))
              (rotated (append (cdr expansions) (list (car expansions))))
              (body `(progn ,@(mapcar #'fourth expansions) nil)))
@@ -441,10 +478,10 @@ and only then are the places stored into."
               (reverse expansions) (reverse rotated))
         `(let* ,bindings ,body))))
 
-(defmacro shiftf (&rest places-and-value)
+(defmacro shiftf (&environment env &rest places-and-value)
   (let* ((places (butlast places-and-value))
          (new-value (car (last places-and-value)))
-         (expansions (%place-expansions places))
+         (expansions (%place-expansions places env))
          (bindings (mapcan (lambda (e) (%pair-lists (first e) (second e))) expansions))
          (old (gensym "OLD"))
          (sources (append (mapcar #'fifth (cdr expansions)) (list new-value)))
@@ -456,14 +493,31 @@ and only then are the places stored into."
        ,body)))
 
 (defmacro multiple-value-setq (variables form)
-  (let ((values (gensym "VALUES")))
-    `(let ((,values (multiple-value-list ,form)))
-       ,@(let ((index -1))
-           (mapcar (lambda (variable)
-                     (setq index (1+ index))
-                     `(setf ,variable (nth ,index ,values)))
-                   variables))
-       (car ,values))))
+  (if variables
+      `(values (setf (values ,@variables) ,form))
+      `(values ,form)))
+
+(define-setf-expander values (&environment env &rest places)
+  "Each place takes the value at its position, and the store form gives
+the stored values."
+  (let ((expansions (%place-expansions places env)))
+    (values (mapcan (lambda (expansion) (copy-list (first expansion))) expansions)
+            (mapcan (lambda (expansion) (copy-list (second expansion))) expansions)
+            (mapcar (lambda (expansion) (car (third expansion))) expansions)
+            `(values ,@(mapcar (lambda (expansion)
+                                 (if (cdr (third expansion))
+                                     `(let ,(mapcar #'list (cdr (third expansion)))
+                                        ,(fourth expansion))
+                                     (fourth expansion)))
+                               expansions))
+            `(values ,@(mapcar #'fifth expansions)))))
+
+(define-setf-expander the (&environment env type place)
+  (multiple-value-bind (temps vals stores store-form access-form)
+      (get-setf-expansion place env)
+    (values temps vals stores
+            `(multiple-value-bind ,stores (the ,type (values ,@stores)) ,store-form)
+            `(the ,type ,access-form))))
 
 (defun (setf aref) (new-value array &rest subscripts)
   (apply #'%set-aref array (append subscripts (list new-value))))

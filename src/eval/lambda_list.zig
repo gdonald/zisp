@@ -341,7 +341,7 @@ pub fn bindInto(ev: *Evaluator, params: Value, args: []const Value, frame: *Fram
         for (remaining, 0..) |v, i| {
             if (i % 2 == 0 and !v.isSymbol()) return Error.ProgramError;
         }
-        try bindKeys(ev, &p, remaining, frame);
+        try bindKeys(ev, &p, remaining, frame, body);
     } else if (!p.has_rest and remaining.len > 0) {
         return Error.WrongArgCount;
     }
@@ -354,13 +354,16 @@ pub fn bindInto(ev: *Evaluator, params: Value, args: []const Value, frame: *Fram
 
 /// Match parsed `&key` parameters against `pairs` (a flat keyword/value
 /// sequence) and bind them into `frame`. Duplicate keywords: first wins.
-fn bindKeys(ev: *Evaluator, p: *const Parsed, pairs: []const Value, frame: *Frame) Error!void {
+fn bindKeys(ev: *Evaluator, p: *const Parsed, pairs: []const Value, frame: *Frame, body: Value) Error!void {
     const aok = try ev.interner.internKeyword("ALLOW-OTHER-KEYS");
 
     var allow = p.allow_other;
     var j: usize = 0;
     while (j < pairs.len) : (j += 2) {
-        if (pairs[j].equalsRaw(aok) and !pairs[j + 1].equalsRaw(value.NIL)) allow = true;
+        if (pairs[j].equalsRaw(aok)) {
+            if (!pairs[j + 1].equalsRaw(value.NIL)) allow = true;
+            break;
+        }
     }
 
     for (p.keys.items) |k| {
@@ -368,15 +371,15 @@ fn bindKeys(ev: *Evaluator, p: *const Parsed, pairs: []const Value, frame: *Fram
         var jj: usize = 0;
         while (jj < pairs.len) : (jj += 2) {
             if (pairs[jj].equalsRaw(k.kw)) {
-                try bindTarget(ev, k.name, pairs[jj + 1], frame);
-                if (!k.supplied.equalsRaw(value.NIL)) try bindVar(ev, frame, k.supplied, value.T);
+                try bindTarget(ev, k.name, pairs[jj + 1], frame, body);
+                if (!k.supplied.equalsRaw(value.NIL)) try bindScoped(ev, frame, k.supplied, value.T, body);
                 found = true;
                 break;
             }
         }
         if (!found) {
-            try bindTarget(ev, k.name, try ev.eval(k.init), frame);
-            if (!k.supplied.equalsRaw(value.NIL)) try bindVar(ev, frame, k.supplied, value.NIL);
+            try bindTarget(ev, k.name, try ev.eval(k.init), frame, body);
+            if (!k.supplied.equalsRaw(value.NIL)) try bindScoped(ev, frame, k.supplied, value.NIL, body);
         }
     }
 
@@ -410,32 +413,35 @@ pub fn namesEnvironment(params: Value) bool {
 
 /// Bind a macro call `form` against a macro lambda list. `&whole` sees the
 /// full form, the pattern proper destructures the form's cdr, and
-/// `&environment` binds `env`.
-pub fn bindMacro(ev: *Evaluator, params: Value, form: Value, env: Value, frame: *Frame) Error!void {
+/// `&environment` binds `env`. Special declarations leading `body` make
+/// the bindings of the names they declare dynamic.
+pub fn bindMacro(ev: *Evaluator, params: Value, form: Value, env: Value, frame: *Frame, body: Value) Error!void {
     if (!form.isCons()) return Error.TypeError;
-    return destructure(ev, params, form, heap.cdr(form), env, true, frame);
+    try destructure(ev, params, form, heap.cdr(form), env, true, frame, body);
+    try markFreeSpecials(ev, frame, body);
 }
 
 /// Bind a destructuring pattern to `val` in `frame`, as `destructuring-bind`
 /// does. The pattern may use the full macro lambda-list syntax except
 /// `&environment`.
-pub fn bindPattern(ev: *Evaluator, pattern: Value, val: Value, frame: *Frame) Error!void {
-    return bindTarget(ev, pattern, val, frame);
+pub fn bindPattern(ev: *Evaluator, pattern: Value, val: Value, frame: *Frame, body: Value) Error!void {
+    try bindTarget(ev, pattern, val, frame, body);
+    try markFreeSpecials(ev, frame, body);
 }
 
 /// Bind `target` (a symbol or a nested pattern) to `val`. NIL is the empty
 /// pattern: it binds nothing and requires `val` to be NIL.
-fn bindTarget(ev: *Evaluator, target: Value, val: Value, frame: *Frame) Error!void {
+fn bindTarget(ev: *Evaluator, target: Value, val: Value, frame: *Frame, body: Value) Error!void {
     if (target.equalsRaw(value.NIL)) {
         if (!val.equalsRaw(value.NIL)) return Error.WrongArgCount;
         return;
     }
-    if (target.isSymbol()) return bindVar(ev, frame, target, val);
-    if (target.isCons()) return destructure(ev, target, val, val, value.NIL, false, frame);
+    if (target.isSymbol()) return bindScoped(ev, frame, target, val, body);
+    if (target.isCons()) return destructure(ev, target, val, val, value.NIL, false, frame, body);
     return Error.TypeError;
 }
 
-fn destructure(ev: *Evaluator, params: Value, whole: Value, args: Value, env: Value, top: bool, frame: *Frame) Error!void {
+fn destructure(ev: *Evaluator, params: Value, whole: Value, args: Value, env: Value, top: bool, frame: *Frame, body: Value) Error!void {
     // A lambda list is parsed on every call, so its parts go on the host
     // stack unless there are too many of them.
     var buffer: [1024]u8 align(16) = undefined;
@@ -444,28 +450,28 @@ fn destructure(ev: *Evaluator, params: Value, whole: Value, args: Value, env: Va
     var p = try parse(ev, allocator, params, true, top);
     defer p.deinit(allocator);
 
-    if (p.has_whole) try bindTarget(ev, p.whole, whole, frame);
-    if (p.has_env) try bindVar(ev, frame, p.env_var, env);
+    if (p.has_whole) try bindTarget(ev, p.whole, whole, frame, body);
+    if (p.has_env) try bindScoped(ev, frame, p.env_var, env, body);
 
     var list = args;
     for (p.required.items) |r| {
         if (!list.isCons()) return Error.WrongArgCount;
-        try bindTarget(ev, r, heap.car(list), frame);
+        try bindTarget(ev, r, heap.car(list), frame, body);
         list = heap.cdr(list);
     }
 
     for (p.optional.items) |opt| {
         if (list.isCons()) {
-            try bindTarget(ev, opt.name, heap.car(list), frame);
+            try bindTarget(ev, opt.name, heap.car(list), frame, body);
             list = heap.cdr(list);
-            if (!opt.supplied.equalsRaw(value.NIL)) try bindVar(ev, frame, opt.supplied, value.T);
+            if (!opt.supplied.equalsRaw(value.NIL)) try bindScoped(ev, frame, opt.supplied, value.T, body);
         } else {
-            try bindTarget(ev, opt.name, try ev.eval(opt.init), frame);
-            if (!opt.supplied.equalsRaw(value.NIL)) try bindVar(ev, frame, opt.supplied, value.NIL);
+            try bindTarget(ev, opt.name, try ev.eval(opt.init), frame, body);
+            if (!opt.supplied.equalsRaw(value.NIL)) try bindScoped(ev, frame, opt.supplied, value.NIL, body);
         }
     }
 
-    if (p.has_rest) try bindTarget(ev, p.rest, list, frame);
+    if (p.has_rest) try bindTarget(ev, p.rest, list, frame, body);
 
     if (p.has_key) {
         var pairs: std.ArrayList(Value) = .empty;
@@ -481,12 +487,12 @@ fn destructure(ev: *Evaluator, params: Value, whole: Value, args: Value, env: Va
             try pairs.append(ev.allocator, heap.car(next));
             cur = heap.cdr(next);
         }
-        try bindKeys(ev, &p, pairs.items, frame);
+        try bindKeys(ev, &p, pairs.items, frame, body);
     } else if (!p.has_rest and !list.equalsRaw(value.NIL)) {
         return Error.WrongArgCount;
     }
 
     for (p.aux.items) |a| {
-        try bindVar(ev, frame, a.name, try ev.eval(a.init));
+        try bindScoped(ev, frame, a.name, try ev.eval(a.init), body);
     }
 }

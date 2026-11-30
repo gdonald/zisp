@@ -353,6 +353,9 @@ fn openFn(p: *anyopaque, args: []const Value) Error!Value {
     stream.element = options.element;
     stream.external_format = options.external_format;
     stream.path = try pathname_mod.parseText(ev.heap, ev.interner, path);
+    var held = ev.heap.protect();
+    defer held.close();
+    try held.push(stream.path);
     stream.input = existing orelse &.{};
     if (options.direction == .probe) {
         stream.is_open = false;

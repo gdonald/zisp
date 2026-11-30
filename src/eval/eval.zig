@@ -44,7 +44,10 @@ const AddressContext = struct {
     }
 };
 
-const BlockEntry = struct { name: Value, id: u64 };
+/// `frame` is the value frame the block's body runs in. A block that
+/// shadows another of its name pushes a frame of its own, so a closure made
+/// outside it cannot see it.
+const BlockEntry = struct { name: Value, id: u64, frame: ?*env_mod.Frame, owns_frame: bool };
 /// One saved value cell, restored when the establishing form unwinds.
 const DynamicEntry = struct { sym: Value, saved: Value };
 const TagbodyEntry = struct { body: Value, id: u64 };
@@ -171,6 +174,9 @@ pub const Evaluator = struct {
     // record.
     error_datum: Value = .{ .raw = 0 },
     error_expected: Value = .{ .raw = 0 },
+    /// What `symbol-function` and `fdefinition` give for a special
+    /// operator, made the first time one is asked for.
+    special_operator_function: ?Value = null,
     // The stream a native `EndOfFile` or `ReaderError` was reading, for
     // the condition built from it. Fixnum zero when there was none.
     error_stream: Value = .{ .raw = 0 },
@@ -390,13 +396,13 @@ pub const Evaluator = struct {
     /// symbol kept on `name`'s property list.
     pub fn functionNameSymbol(self: *Evaluator, name: Value) Error!Value {
         if (name.isSymbol()) return name;
-        if (!name.isCons()) return Error.TypeError;
+        if (!name.isCons()) return self.functionNameMismatch(name);
         const head = heap_mod.car(name);
         const rest = heap_mod.cdr(name);
-        if (!head.isSymbol() or !std.mem.eql(u8, symbol_mod.symbol(head).name, "SETF")) return Error.TypeError;
-        if (!rest.isCons() or !heap_mod.cdr(rest).equalsRaw(value.NIL)) return Error.TypeError;
+        if (!head.isSymbol() or !std.mem.eql(u8, symbol_mod.symbol(head).name, "SETF")) return self.functionNameMismatch(name);
+        if (!rest.isCons() or !heap_mod.cdr(rest).equalsRaw(value.NIL)) return self.functionNameMismatch(name);
         const base = heap_mod.car(rest);
-        if (!base.isSymbol()) return Error.TypeError;
+        if (!base.isSymbol()) return self.functionNameMismatch(name);
         const key = try self.interner.intern("%SETF-FUNCTION-NAME");
         if (symbol_mod.plistGet(base, key)) |held| return held;
         const printed = try std.fmt.allocPrint(self.allocator, "(SETF {s})", .{symbol_mod.symbol(base).name});
@@ -404,6 +410,37 @@ pub const Evaluator = struct {
         const made = try self.interner.makeUninterned(printed);
         try symbol_mod.plistPut(self.heap, base, key, made);
         return made;
+    }
+
+    /// A type error for `datum`, which is not a function name, expecting
+    /// `(or symbol (cons (eql setf) (cons symbol null)))`.
+    fn functionNameMismatch(self: *Evaluator, datum: Value) Error {
+        var held = self.heap.protect();
+        defer held.close();
+        try held.push(datum);
+        const symbol_name = try self.interner.intern("SYMBOL");
+        const cons_name = try self.interner.intern("CONS");
+        try held.push(try self.heap.list(&.{ cons_name, symbol_name, try self.interner.intern("NULL") }));
+        try held.push(try self.heap.list(&.{ try self.interner.intern("EQL"), try self.interner.intern("SETF") }));
+        try held.push(try self.heap.list(&.{ cons_name, held.items()[2], held.items()[1] }));
+        self.error_expected = try self.heap.list(&.{ try self.interner.intern("OR"), symbol_name, held.items()[3] });
+        self.error_datum = datum;
+        return Error.TypeError;
+    }
+
+    /// The function object a special operator's name is given, which
+    /// signals a program error when it is called.
+    pub fn specialOperatorFunction(self: *Evaluator) Error!Value {
+        if (self.special_operator_function) |made| return made;
+        const made = try self.makeNative("SPECIAL-OPERATOR", &callSpecialOperator);
+        self.special_operator_function = made;
+        return made;
+    }
+
+    fn callSpecialOperator(p: *anyopaque, args: []const Value) Error!Value {
+        _ = p;
+        _ = args;
+        return Error.ProgramError;
     }
 
     /// Record what a native rejected and the type it wanted, so the
@@ -530,23 +567,47 @@ pub const Evaluator = struct {
     pub fn pushBlock(self: *Evaluator, name: Value) Error!u64 {
         self.block_counter += 1;
         const id = self.block_counter;
-        try self.block_stack.append(self.allocator, .{ .name = name, .id = id });
+        // From the innermost out, where a block of the same name usually is.
+        var shadows = false;
+        var i = self.block_stack.items.len;
+        while (i > 0 and !shadows) {
+            i -= 1;
+            shadows = self.block_stack.items[i].name.equalsRaw(name);
+        }
+        try self.block_stack.ensureUnusedCapacity(self.allocator, 1);
+        if (shadows) _ = try self.env.pushValueFrame();
+        self.block_stack.appendAssumeCapacity(.{ .name = name, .id = id, .frame = self.env.top_value, .owns_frame = shadows });
         return id;
     }
 
     pub fn popBlock(self: *Evaluator) void {
-        _ = self.block_stack.pop();
+        const entry = self.block_stack.pop() orelse return;
+        if (entry.owns_frame) {
+            const frame = entry.frame.?;
+            self.env.top_value = frame.parent;
+            self.env.releaseFrame(frame);
+        }
     }
 
+    /// The innermost block named NAME whose frame is in the current lexical
+    /// chain.
     pub fn findBlock(self: *const Evaluator, name: Value) ?u64 {
         var i = self.block_stack.items.len;
         while (i > 0) {
             i -= 1;
-            if (self.block_stack.items[i].name.equalsRaw(name)) {
-                return self.block_stack.items[i].id;
-            }
+            const entry = self.block_stack.items[i];
+            if (entry.name.equalsRaw(name) and self.inLexicalChain(entry.frame)) return entry.id;
         }
         return null;
+    }
+
+    fn inLexicalChain(self: *const Evaluator, frame: ?*env_mod.Frame) bool {
+        const wanted = frame orelse return true;
+        var current = self.env.top_value;
+        while (current) |f| : (current = f.parent) {
+            if (f == wanted) return true;
+        }
+        return false;
     }
 
     pub fn registerSpecialForm(self: *Evaluator, name: []const u8, handler: SpecialFormFn) !void {
@@ -993,7 +1054,7 @@ pub const Evaluator = struct {
                 // destructures the form's cdr; &whole sees the whole form
                 // and &environment binds env.
                 if (cur_args.len != 2) return Error.WrongArgCount;
-                try lambda_list.bindMacro(self, cur.params, cur_args[0], cur_args[1], frame.?);
+                try lambda_list.bindMacro(self, cur.params, cur_args[0], cur_args[1], frame.?, cur.body);
             } else {
                 try lambda_list.bindInto(self, cur.params, cur_args, frame.?, cur.body);
             }

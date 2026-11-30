@@ -85,6 +85,17 @@ pub fn registerStandard(ev: *Evaluator) !void {
 
 /// `(defvar name [init [doc]])` — proclaim special, assign only when the
 /// variable has no value yet.
+/// The property `documentation` reads a variable's documentation from.
+pub const VARIABLE_DOCUMENTATION_KEY = "%DOCUMENTATION-VARIABLE";
+
+/// Record the documentation string that follows the initial value form.
+fn recordVariableDocumentation(ev: *Evaluator, name_sym: Value, rest: Value) Error!void {
+    if (!rest.isCons()) return;
+    const doc_tail = heap.cdr(rest);
+    if (!doc_tail.isCons()) return;
+    try symbol_mod.plistPut(ev.heap, name_sym, try ev.interner.intern(VARIABLE_DOCUMENTATION_KEY), heap.car(doc_tail));
+}
+
 fn defvar(ev: *Evaluator, args: Value) Error!Value {
     if (!args.isCons()) return Error.BadArgList;
     const name_sym = heap.car(args);
@@ -94,6 +105,7 @@ fn defvar(ev: *Evaluator, args: Value) Error!Value {
     if (rest.isCons() and symbol_mod.symbol(name_sym).value_cell.equalsRaw(value.SPECIAL_UNBOUND)) {
         symbol_mod.symbol(name_sym).value_cell = try ev.eval(heap.car(rest));
     }
+    try recordVariableDocumentation(ev, name_sym, rest);
     return ev.set1(name_sym);
 }
 
@@ -106,6 +118,7 @@ fn defparameter(ev: *Evaluator, args: Value) Error!Value {
     if (!rest.isCons()) return Error.BadArgList;
     symbol_mod.symbol(name_sym).special = true;
     symbol_mod.symbol(name_sym).value_cell = try ev.eval(heap.car(rest));
+    try recordVariableDocumentation(ev, name_sym, rest);
     return ev.set1(name_sym);
 }
 
@@ -312,6 +325,9 @@ fn macrolet(ev: *Evaluator, args: Value) Error!Value {
         rest = heap.cdr(rest);
     }
 
+    const values = try ev.env.pushValueFrame();
+    defer ev.env.popValueFrame();
+    try lambda_list.markFreeSpecials(ev, values, body);
     return prognBody(ev, body);
 }
 
@@ -502,9 +518,11 @@ fn destructuringBind(ev: *Evaluator, args: Value) Error!Value {
     defer held.close();
     try held.push(expr_val);
 
+    const mark = ev.dynamicMark();
+    defer ev.unwindSpecials(mark);
     _ = try ev.env.pushValueFrame();
     defer ev.env.popValueFrame();
-    try lambda_list.bindPattern(ev, pattern, expr_val, ev.env.top_value.?);
+    try lambda_list.bindPattern(ev, pattern, expr_val, ev.env.top_value.?, body);
     return prognBody(ev, body);
 }
 
@@ -1040,7 +1058,7 @@ fn valuesListForm(ev: *Evaluator, args: Value) Error!Value {
     defer vals.close();
     var rest = list;
     while (!rest.equalsRaw(value.NIL)) {
-        if (!rest.isCons()) return Error.TypeError;
+        if (!rest.isCons()) return ev.typeMismatch(rest, "LIST");
         try vals.push(heap.car(rest));
         rest = heap.cdr(rest);
     }
@@ -1110,6 +1128,8 @@ fn multipleValueBind(ev: *Evaluator, args: Value) Error!Value {
     defer produced.close();
     for (ev.values.items) |v| try produced.push(v);
 
+    const mark = ev.dynamicMark();
+    defer ev.unwindSpecials(mark);
     _ = try ev.env.pushValueFrame();
     defer ev.env.popValueFrame();
 
@@ -1120,9 +1140,10 @@ fn multipleValueBind(ev: *Evaluator, args: Value) Error!Value {
         const var_sym = heap.car(rest);
         if (!var_sym.isSymbol()) return Error.TypeError;
         const v = if (i < produced.items().len) produced.items()[i] else value.NIL;
-        try ev.env.top_value.?.bind(ev.env.frameAllocator(), var_sym, v);
+        try lambda_list.bindScoped(ev, ev.env.top_value.?, var_sym, v, body);
         rest = heap.cdr(rest);
     }
+    try lambda_list.markFreeSpecials(ev, ev.env.top_value.?, body);
     return prognBody(ev, body);
 }
 

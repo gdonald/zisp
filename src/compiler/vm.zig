@@ -371,7 +371,10 @@ pub const VM = struct {
         const aok = try ev.interner.internKeyword("ALLOW-OTHER-KEYS");
         i = 0;
         while (i < pairs.len) : (i += 2) {
-            if (pairs[i].equalsRaw(aok) and !pairs[i + 1].equalsRaw(value.NIL)) return;
+            if (pairs[i].equalsRaw(aok)) {
+                if (!pairs[i + 1].equalsRaw(value.NIL)) return;
+                break;
+            }
         }
         const names = heap.asArray(known).storage[0..heap.asArray(known).totalSize()];
         i = 0;
@@ -936,7 +939,7 @@ pub const VM = struct {
                 var count: usize = 0;
                 var cur = list;
                 while (cur.isCons()) : (cur = heap.cdr(cur)) count += 1;
-                if (!cur.equalsRaw(value.NIL)) return run.ev.typeMismatch(list, "LIST");
+                if (!cur.equalsRaw(value.NIL)) return run.ev.typeMismatch(cur, "LIST");
                 if (run.sp + count + run.r.code.max_stack > run.vm.stack.len) return Error.StackExhausted;
                 run.sp -= 1;
                 cur = list;
@@ -1055,7 +1058,7 @@ pub const VM = struct {
         run.ev.values.clearRetainingCapacity();
         var cur = list;
         while (cur.isCons()) : (cur = heap.cdr(cur)) try run.ev.values.append(run.ev.allocator, heap.car(cur));
-        if (!cur.equalsRaw(value.NIL)) return run.ev.typeMismatch(list, "LIST");
+        if (!cur.equalsRaw(value.NIL)) return run.ev.typeMismatch(cur, "LIST");
         run.sp -= 1;
         return .next;
     }

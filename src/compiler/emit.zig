@@ -822,14 +822,20 @@ pub const Emitter = struct {
         }
         const index = self.findScope(.block, b);
         const scope = self.scopes.items[index].block;
-        if (scope.tail) {
+        const crosses = self.crossesState(index);
+        if (scope.tail and !crosses) {
             try self.compile(form, .tail);
             self.deadResult(start, ctx);
             return;
         }
-        try self.compile(form, scope.ctx);
+        // A call made before a special binding is undone is no tail call.
+        try self.compile(form, inside(scope.ctx));
         try self.exitTo(index, scope.depth, scope.level, scope.state_slot, if (scope.ctx == .single) 1 else 0);
-        try self.emitJump(.jump, scope.end);
+        if (scope.tail) {
+            try self.emit(.return_mv, 0);
+        } else {
+            try self.emitJump(.jump, scope.end);
+        }
         self.deadResult(start, ctx);
     }
 

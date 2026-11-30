@@ -386,6 +386,14 @@ pub const Converter = struct {
     /// Keep a value the tree refers to alive until the code holding it
     /// is built. A macro's expansion is fresh structure nothing else
     /// holds.
+    /// The type a declared value is checked against. `typep` takes no
+    /// compound function type, so one of those checks only that the value
+    /// is a function.
+    fn checkedSpec(spec: Value) Value {
+        if (spec.isCons() and heap.car(spec).isSymbol() and std.mem.eql(u8, symbol_mod.symbol(heap.car(spec)).name, "FUNCTION")) return heap.car(spec);
+        return spec;
+    }
+
     pub fn keep(self: *Converter, v: Value) !Value {
         try self.ev.pin(v);
         return v;
@@ -608,7 +616,7 @@ pub const Converter = struct {
         }
         const v = try self.newVar(sym);
         if (decls.typeOf(sym)) |spec| {
-            v.declared = try self.keep(spec);
+            v.declared = try self.keep(checkedSpec(spec));
             v.known = specType(spec);
             v.check = self.policy.safety >= 1;
         }
@@ -966,7 +974,7 @@ pub const Converter = struct {
             const inner = try self.convert(heap.car(heap.cdr(args)));
             const values_type = spec.isCons() and heap.car(spec).isSymbol() and eql(u8, symbol_mod.symbol(heap.car(spec)).name, "VALUES");
             if (values_type or spec.equalsRaw(value.T)) return inner;
-            return self.node(.{ .the_ = .{ .spec = try self.keep(spec), .form = inner, .check = self.policy.safety >= 1 } });
+            return self.node(.{ .the_ = .{ .spec = try self.keep(checkedSpec(spec)), .form = inner, .check = self.policy.safety >= 1 } });
         }
         if (eql(u8, name, "PROGV")) return self.convertProgv(args);
         if (eql(u8, name, "LOAD-TIME-VALUE")) return self.convertLoadTimeValue(args);
@@ -1572,7 +1580,18 @@ pub const Converter = struct {
         if (kind != .defvar and !rest.isCons()) return Error.BadArgList;
         symbol_mod.symbol(sym).special = true;
         const init_node = if (rest.isCons()) try self.convert(heap.car(rest)) else null;
-        return self.node(.{ .define_variable = .{ .kind = kind, .sym = sym, .init = init_node } });
+        const define = try self.node(.{ .define_variable = .{ .kind = kind, .sym = sym, .init = init_node } });
+        const doc_tail = if (rest.isCons()) heap.cdr(rest) else value.NIL;
+        if (!doc_tail.isCons()) return define;
+        const parts = try self.arena.alloc(*Node, 3);
+        parts[0] = try self.constant(sym);
+        parts[1] = try self.constant(try self.ev.interner.intern(special_forms.VARIABLE_DOCUMENTATION_KEY));
+        parts[2] = try self.constant(heap.car(doc_tail));
+        const record = try self.node(.{ .call_global = .{ .sym = try self.ev.interner.intern("%PUT"), .args = parts } });
+        const sequence = try self.arena.alloc(*Node, 2);
+        sequence[0] = record;
+        sequence[1] = define;
+        return self.node(.{ .progn = sequence });
     }
 
     /// `macroexpand` and `macroexpand-1` with no environment argument

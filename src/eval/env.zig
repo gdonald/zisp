@@ -278,6 +278,12 @@ pub const Env = struct {
         while (cur) |f| : (cur = f.parent) {
             if (f.find(sym)) |v| return v;
         }
+        return globalFunction(sym);
+    }
+
+    /// The global definition of `sym`, which `funcall`, `fboundp` and
+    /// `fdefinition` see past any local one.
+    pub fn globalFunction(sym: Value) ?Value {
         const s = symbol_mod.symbol(sym);
         if (s.function_cell.equalsRaw(value.SPECIAL_UNBOUND)) return null;
         return s.function_cell;

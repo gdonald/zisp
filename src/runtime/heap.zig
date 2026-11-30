@@ -774,6 +774,12 @@ pub const Heap = struct {
     }
 
     pub fn allocStream(self: *Heap, stream: HeapStream) !Value {
+        var held = self.protect();
+        defer held.close();
+        try held.push(stream.path);
+        try held.push(stream.delete_on_close);
+        try held.push(stream.target);
+        try held.push(stream.source);
         const obj = try self.create(HeapStream);
         obj.* = stream;
         obj.header = .{ .type_tag = .stream, .size = @sizeOf(HeapStream) };

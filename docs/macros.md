@@ -64,6 +64,17 @@ in scope there. Passing it to `macroexpand`, `macroexpand-1` or
 The environment is only valid while the macro that received it is
 running.
 
+`setf` and the other place macros expand a place in the environment of
+their call, so a local macro or a symbol macro can name a place. A
+`macrolet` macro hides a global setf expander of the same name:
+
+```lisp
+(macrolet ((head (place) `(car ,place)))
+  (let ((cell (list 1 2)))
+    (incf (head cell))
+    cell))                ; => (2 2)
+```
+
 ## Macro functions
 
 `macro-function` returns a function of two arguments, the call form and

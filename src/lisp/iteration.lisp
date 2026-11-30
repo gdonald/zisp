@@ -19,7 +19,17 @@
       (%strip-declares (cdr body))
       body))
 
-(defmacro psetq (&rest pairs)
+(defmacro psetq (&environment env &rest pairs)
+  (if (%assigns-symbol-macro-p pairs env)
+      `(psetf ,@pairs)
+      (%psetq-variables pairs)))
+
+(defun %assigns-symbol-macro-p (pairs env)
+  (and pairs
+       (or (nth-value 1 (macroexpand-1 (car pairs) env))
+           (%assigns-symbol-macro-p (cddr pairs) env))))
+
+(defun %psetq-variables (pairs)
   (let* ((assignments (%pairs pairs))
          (temps (mapcar (lambda (assignment) (gensym)) assignments)))
     `(let ,(mapcar #'list temps (mapcar #'cadr assignments))

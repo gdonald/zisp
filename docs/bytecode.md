@@ -57,7 +57,9 @@ returns.
 The third pass emits each function's code, children first. A form is
 compiled for one of four destinations: for effect, one value on the
 stack, every value in the values register, or the function's own return.
-A call in return position is a tail call.
+A call in return position is a tail call, unless a special binding or a
+handler set up in the function is still in effect there, since that has
+to be undone after the call returns.
 
 ## Encoding
 

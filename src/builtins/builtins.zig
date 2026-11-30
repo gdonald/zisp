@@ -5,6 +5,7 @@ const symbol_mod = @import("../runtime/symbol.zig");
 const printer = @import("../runtime/printer.zig");
 const eval_mod = @import("../eval/eval.zig");
 const function = @import("../eval/function.zig");
+const env_mod = @import("../eval/env.zig");
 
 pub const system = @import("system.zig");
 pub const readtables = @import("readtables.zig");
@@ -336,7 +337,9 @@ fn symbolFunctionFn(p: *anyopaque, args: []const Value) Error!Value {
     if (!args[0].isSymbol()) return evaluator(p).typeMismatch(args[0], "SYMBOL");
     const cell = symbol_mod.symbol(args[0]).function_cell;
     if (cell.equalsRaw(value.SPECIAL_UNBOUND)) {
-        return evaluator(p).unbound(args[0], Error.UnboundFunction);
+        const ev = evaluator(p);
+        if (ev.lookupSpecialForm(args[0]) != null) return ev.specialOperatorFunction();
+        return ev.unbound(args[0], Error.UnboundFunction);
     }
     return cell;
 }
@@ -355,7 +358,7 @@ fn fboundpFn(p: *anyopaque, args: []const Value) Error!Value {
     if (args.len != 1) return Error.WrongArgCount;
     const name = try ev.functionNameSymbol(args[0]);
     if (ev.lookupSpecialForm(name) != null) return value.T;
-    return if (ev.env.lookupFunction(name) != null) value.T else value.NIL;
+    return if (env_mod.Env.globalFunction(name) != null) value.T else value.NIL;
 }
 
 /// The special operators CLHS 3.1.2.1.2.1 lists. zisp implements some
@@ -384,7 +387,9 @@ fn fdefinitionFn(p: *anyopaque, args: []const Value) Error!Value {
     const ev = evaluator(p);
     if (args.len != 1) return Error.WrongArgCount;
     const name = try ev.functionNameSymbol(args[0]);
-    return ev.env.lookupFunction(name) orelse ev.unbound(args[0], Error.UnboundFunction);
+    if (env_mod.Env.globalFunction(name)) |found| return found;
+    if (ev.lookupSpecialForm(name) != null) return ev.specialOperatorFunction();
+    return ev.unbound(args[0], Error.UnboundFunction);
 }
 
 /// `(%set-fdefinition name function)` is `(setf (fdefinition name) function)`.
@@ -734,6 +739,10 @@ fn carOf(v: Value) Error!Value {
     return Error.TypeError;
 }
 
+fn listMismatch(p: *anyopaque, datum: Value) Error {
+    return evaluator(p).typeMismatch(datum, "LIST");
+}
+
 fn cdrOf(v: Value) Error!Value {
     if (isNil(v)) return value.NIL;
     if (v.isCons()) return heap.cdr(v);
@@ -746,27 +755,24 @@ fn consFn(p: *anyopaque, args: []const Value) Error!Value {
 }
 
 fn carFn(p: *anyopaque, args: []const Value) Error!Value {
-    _ = p;
     if (args.len != 1) return Error.WrongArgCount;
-    return carOf(args[0]);
+    return carOf(args[0]) catch listMismatch(p, args[0]);
 }
 
 fn cdrFn(p: *anyopaque, args: []const Value) Error!Value {
-    _ = p;
     if (args.len != 1) return Error.WrongArgCount;
-    return cdrOf(args[0]);
+    return cdrOf(args[0]) catch listMismatch(p, args[0]);
 }
 
 fn makeCxr(comptime seq: []const u8) function.NativeFn {
     return struct {
         fn f(p: *anyopaque, args: []const Value) Error!Value {
-            _ = p;
             if (args.len != 1) return Error.WrongArgCount;
             var v = args[0];
             var i: usize = seq.len;
             while (i > 0) {
                 i -= 1;
-                v = if (seq[i] == 'a') try carOf(v) else try cdrOf(v);
+                v = (if (seq[i] == 'a') carOf(v) else cdrOf(v)) catch return listMismatch(p, v);
             }
             return v;
         }
@@ -989,7 +995,7 @@ fn notFn(p: *anyopaque, args: []const Value) Error!Value {
 fn resolveCallee(ev: *Evaluator, designator: Value) Error!Value {
     if (function.isFunction(designator)) return designator;
     if (designator.isSymbol()) {
-        const callee = ev.env.lookupFunction(designator) orelse
+        const callee = env_mod.Env.globalFunction(designator) orelse
             return ev.unbound(designator, Error.UnboundFunction);
         if (function.isMacro(callee)) return ev.unbound(designator, Error.UnboundFunction);
         return callee;
@@ -1120,7 +1126,7 @@ fn valuesListFn(p: *anyopaque, args: []const Value) Error!Value {
     defer collected.close();
     var rest = args[0];
     while (!rest.equalsRaw(value.NIL)) {
-        if (!rest.isCons()) return Error.TypeError;
+        if (!rest.isCons()) return ev.typeMismatch(rest, "LIST");
         try collected.push(heap.car(rest));
         rest = heap.cdr(rest);
     }

@@ -121,7 +121,7 @@ test "star-star-star holds the third-to-last result" {
 
 const TYPE_ERROR_BANNER =
     ";; Debugger entered on TYPE-ERROR:\n" ++
-    ";;   An argument is not of the type the function needs.\n" ++
+    ";;   5 is not of type LIST.\n" ++
     ";; Restarts:\n" ++
     ";;   0: [ABORT] Return to the top level.\n";
 
@@ -146,7 +146,7 @@ test "a failure in a debugger form enters a debugger one level in" {
     try testing.expectEqualStrings(
         TYPE_ERROR_BANNER ++ "Debug> " ++
             ";; Debugger entered on TYPE-ERROR:\n" ++
-            ";;   An argument is not of the type the function needs.\n" ++
+            ";;   6 is not of type LIST.\n" ++
             ";; Restarts:\n" ++
             ";;   0: [ABORT] Return to debug level 1.\n" ++
             ";;   1: [ABORT] Return to the top level.\n" ++
@@ -297,6 +297,6 @@ test "the top level offers an abort restart" {
 test "abort inside the debugger returns to the debugger" {
     const h = try newHarness();
     defer h.deinit(testing.allocator);
-    try h.run("(car 1) (abort) (+ 2 2)");
+    try h.run("(car 5) (abort) (+ 2 2)");
     try testing.expectEqualStrings(TYPE_ERROR_BANNER ++ "Debug> Debug> 4\nDebug> ;; Aborted.\n", h.output());
 }

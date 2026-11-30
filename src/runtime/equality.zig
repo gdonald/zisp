@@ -108,7 +108,7 @@ fn bitVectorBits(v: Value) ?[]const Value {
     if (v.tag() != .heap or heap.heapType(v) != .vector) return null;
     const a = heap.asArray(v);
     if (a.rank != 1 or a.element_type != .bit) return null;
-    return a.storage[0..a.activeLen()];
+    return heap.arrayActive(v);
 }
 
 pub fn charLower(c: u21) u21 {
@@ -144,7 +144,61 @@ pub fn equalp(a: Value, b: Value) bool {
         }
         return true;
     }
+    if (heap.isString(a) and heap.isArray(b)) return stringEqualpArray(a, b);
+    if (heap.isArray(a) and heap.isString(b)) return stringEqualpArray(b, a);
+    if (isStructureInstance(a) and isStructureInstance(b)) {
+        const x = heap.asStructure(a);
+        const y = heap.asStructure(b);
+        if (!x.name.equalsRaw(y.name) or x.len != y.len) return false;
+        for (x.constSlice(), y.constSlice()) |ea, eb| {
+            if (!equalp(ea, eb)) return false;
+        }
+        return true;
+    }
+    if (isTable(a) and isTable(b)) return tablesEqualp(heap.asHashTable(a), heap.asHashTable(b));
     return a.equalsRaw(b);
+}
+
+fn stringEqualpArray(string: Value, array: Value) bool {
+    const chars = heap.asString(string).constSlice();
+    const elements = heap.arrayActive(array);
+    if (chars.len != elements.len) return false;
+    for (chars, elements) |c, element| {
+        if (!element.isChar() or charLower(@intCast(c)) != charLower(element.toChar())) return false;
+    }
+    return true;
+}
+
+/// Whether `v` is an instance of a `defstruct` type, which is named by a
+/// symbol. A CLOS instance shares the representation, named by its class.
+fn isStructureInstance(v: Value) bool {
+    return heap.isStructure(v) and heap.asStructure(v).name.isSymbol();
+}
+
+fn isTable(v: Value) bool {
+    return v.tag() == .heap and heap.heapType(v) == .hash_table;
+}
+
+/// Two hash tables are equalp when they have the same test and count, and
+/// each key of one maps in the other to an equalp value.
+fn tablesEqualp(x: *heap.HeapHashTable, y: *heap.HeapHashTable) bool {
+    if (x.hash_test != y.hash_test or x.live_count != y.live_count) return false;
+    for (x.entries.items) |entry| {
+        if (!entry.live) continue;
+        const index = findTableEntry(y, entry.key) orelse return false;
+        if (!equalp(entry.value, y.entries.items[index].value)) return false;
+    }
+    return true;
+}
+
+/// Index of the live entry holding `key` in `table`, or null.
+pub fn findTableEntry(table: *heap.HeapHashTable, key: Value) ?u32 {
+    const bucket = table.buckets.get(hash(table.hash_test, key)) orelse return null;
+    for (bucket.items) |index| {
+        const entry = table.entries.items[index];
+        if (entry.live and matches(table.hash_test, entry.key, key)) return index;
+    }
+    return null;
 }
 
 /// Two pathnames are equal when every component is.
@@ -277,13 +331,11 @@ fn equalpHash(v: Value, depth: u32) u64 {
     // Adding 0.0 makes -0.0 the 0.0 it is `=` to.
     if (isNumber(v)) return mix(5, @bitCast(toF64(v) + 0.0));
     if (v.isChar()) return mix(6, charLower(v.toChar()));
+    // A string hashes as the vector of its characters, which it is equalp to.
     if (heap.isString(v)) {
-        var folded = std.hash.Wyhash.init(0);
-        for (heap.asString(v).constSlice()) |c| {
-            const lowered: u32 = charLower(@intCast(c));
-            folded.update(std.mem.asBytes(&lowered));
-        }
-        return mix(2, folded.final());
+        var acc: u64 = 7;
+        for (heap.asString(v).constSlice()) |c| acc = mix(acc, mix(6, charLower(@intCast(c))));
+        return acc;
     }
     if (v.isCons()) {
         if (depth >= MAX_HASH_DEPTH) return 4;
@@ -294,6 +346,17 @@ fn equalpHash(v: Value, depth: u32) u64 {
         var acc: u64 = 7;
         for (heap.arrayActive(v)) |element| acc = mix(acc, equalpHash(element, depth + 1));
         return acc;
+    }
+    if (isStructureInstance(v)) {
+        const structure = heap.asStructure(v);
+        var acc: u64 = mix(8, structure.name.raw);
+        if (depth >= MAX_HASH_DEPTH) return acc;
+        for (structure.constSlice()) |slot| acc = mix(acc, equalpHash(slot, depth + 1));
+        return acc;
+    }
+    if (isTable(v)) {
+        const table = heap.asHashTable(v);
+        return mix(9, mix(@intFromEnum(table.hash_test), table.live_count));
     }
     return v.raw;
 }

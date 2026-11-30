@@ -331,8 +331,24 @@ one, and with the entry added at the front where it does not."
 (defun %as-list (sequence)
   (if (listp sequence) sequence (coerce sequence 'list)))
 
+(defun %check-function-designator (object)
+  (unless (or (functionp object) (symbolp object))
+    (error 'type-error :datum object :expected-type '(or function symbol))))
+
+(defun %mapping-sequences (predicate sequences)
+  "The sequences a mapping predicate like `some` walks, as lists, after
+checking the predicate is a function designator and each one a sequence."
+  (%check-function-designator predicate)
+  (mapcar (lambda (sequence)
+            (unless (typep sequence 'sequence)
+              (error 'type-error :datum sequence :expected-type 'sequence))
+            (when (and (consp sequence) (cdr (last sequence)))
+              (error 'type-error :datum (cdr (last sequence)) :expected-type 'list))
+            (%as-list sequence))
+          sequences))
+
 (defun some (predicate sequence &rest more-sequences)
-  (let ((walks (mapcar #'%as-list (cons sequence more-sequences)))
+  (let ((walks (%mapping-sequences predicate (cons sequence more-sequences)))
         (result nil))
     (tagbody
        next
@@ -345,6 +361,7 @@ one, and with the entry added at the front where it does not."
     result))
 
 (defun every (predicate sequence &rest more-sequences)
+  (%check-function-designator predicate)
   (not (apply #'some
               (lambda (&rest arguments) (not (apply predicate arguments)))
               sequence more-sequences)))
