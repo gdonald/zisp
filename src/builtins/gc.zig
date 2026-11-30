@@ -20,7 +20,7 @@ fn evaluator(p: *anyopaque) *Evaluator {
 
 pub fn registerGc(ev: *Evaluator) !void {
     _ = try ev.defineNative("GC", &gcFn);
-    _ = try ev.defineNative("ROOM", &roomFn);
+    _ = try ev.defineNative("%ROOM", &roomFn);
     _ = try ev.defineNative("GET-INTERNAL-REAL-TIME", &internalRealTimeFn);
     _ = try ev.defineNative("%UNIX-TIME", &unixTimeFn);
     _ = try ev.defineNative("GET-INTERNAL-RUN-TIME", &internalRunTimeFn);
@@ -173,10 +173,10 @@ fn sleepNanosecondsFn(p: *anyopaque, args: []const Value) Error!Value {
     return value.NIL;
 }
 
-/// Heap figures as a property list. `(room t)` also prints them.
+/// Heap figures as a property list, which `room` returns and prints.
 fn roomFn(p: *anyopaque, args: []const Value) Error!Value {
     const ev = evaluator(p);
-    if (args.len > 1) return Error.WrongArgCount;
+    if (args.len != 0) return Error.WrongArgCount;
     const stats = ev.heap.objects.stats;
 
     const entries = [_]struct { name: []const u8, count: u64 }{
@@ -196,17 +196,6 @@ fn roomFn(p: *anyopaque, args: []const Value) Error!Value {
         .{ .name = "GC-TIME-NS", .count = stats.gc_time_ns },
         .{ .name = "GC-PAUSE-MAX-NS", .count = stats.gc_pause_max_ns },
     };
-
-    if (args.len == 1 and !args[0].equalsRaw(value.NIL)) {
-        const out = ev.out orelse return Error.NoOutputStream;
-        for (entries) |entry| {
-            try out.print("{s}: {d}\n", .{ entry.name, entry.count });
-        }
-        try out.print("GC-PAUSES:", .{});
-        for (stats.pauses) |count| try out.print(" {d}", .{count});
-        try out.print("\n", .{});
-        ev.output_column = 0;
-    }
 
     var builder = ev.heap.listBuilder();
     for (entries) |entry| {

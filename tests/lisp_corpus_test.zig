@@ -156,7 +156,7 @@ test "Zig expressions evaluated at Zig compile time" {
     );
     defer testing.allocator.free(text);
     const checked = try runCorpus("zig-comptime", text);
-    try testing.expectEqual(@as(u32, 44), checked);
+    try testing.expectEqual(@as(u32, 49), checked);
 }
 
 test "files and file streams" {
@@ -246,7 +246,7 @@ test "pretty printer corpus" {
 
 test "environment corpus" {
     const checked = try runCorpus("environment", @embedFile("lisp/environment-corpus.lisp"));
-    try testing.expectEqual(@as(u32, 33), checked);
+    try testing.expectEqual(@as(u32, 50), checked);
 }
 
 test "displaced string corpus" {

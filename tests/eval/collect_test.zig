@@ -217,13 +217,35 @@ test "room reports the heap figures" {
     );
 }
 
-test "room prints when asked to" {
+test "room prints every figure to the standard output when asked to" {
     const fx = try Fixture.init(testing.allocator);
     defer fx.deinit(testing.allocator);
 
-    _ = try fx.eval("(room t)");
+    const text = try fx.eval("(with-output-to-string (*standard-output*) (room t))");
 
-    try testing.expect(std.mem.indexOf(u8, fx.aw.written(), "LIVE-BYTES:") != null);
+    const printed = try zisp.heap.stringUtf8Alloc(testing.allocator, text);
+    defer testing.allocator.free(printed);
+    try testing.expect(std.mem.indexOf(u8, printed, "GC-PAUSES:") != null);
+}
+
+test "room prints the live bytes by default" {
+    const fx = try Fixture.init(testing.allocator);
+    defer fx.deinit(testing.allocator);
+
+    const text = try fx.eval("(with-output-to-string (*standard-output*) (room))");
+
+    const printed = try zisp.heap.stringUtf8Alloc(testing.allocator, text);
+    defer testing.allocator.free(printed);
+    try testing.expect(std.mem.indexOf(u8, printed, "live bytes") != null);
+}
+
+test "room rejects a detail other than t, nil and :default" {
+    const fx = try Fixture.init(testing.allocator);
+    defer fx.deinit(testing.allocator);
+
+    const caught = try fx.eval("(handler-case (room :all) (type-error () :rejected))");
+
+    try testing.expectEqualStrings("REJECTED", symbol_mod.name(caught));
 }
 
 test "a source position for a dead cons does not outlive it" {

@@ -203,7 +203,7 @@ test "an unsupported defstruct option is an error" {
     const fx = try newFx();
     defer fx.deinit(testing.allocator);
     try testing.expectError(Error.ProgramError, fx.evalStr("(defstruct (bad (:include point)) a)"));
-    try testing.expectError(Error.ProgramError, fx.evalStr("(defstruct (bad (:type list)) a)"));
+    try testing.expectError(Error.ProgramError, fx.evalStr("(defstruct (bad (:alignment 8)) a)"));
 }
 
 test "a slotless structure is legal" {

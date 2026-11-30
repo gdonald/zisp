@@ -82,3 +82,71 @@
   (undefined-function (condition) (eq (cell-error-name condition) 'when)))
 (handler-case (progn (apply 'defconstant '(x 10)) nil)
   (undefined-function () t))
+
+;; Printing about the image: apropos with no match, disassemble of a
+;; function with no bytecode, and room.
+(equal (with-output-to-string (*standard-output*)
+         (apropos "CORPUS-NO-SYMBOL-HAS-THIS-NAME"))
+       "")
+(let ((value t))
+  (and (search "no bytecode" (with-output-to-string (*standard-output*)
+                               (setq value (disassemble 'car))))
+       (null value)))
+(let ((figures nil))
+  (and (plusp (length (with-output-to-string (*standard-output*) (setq figures (room nil)))))
+       (integerp (getf figures :live-bytes))))
+(handler-case (progn (room :everything) nil) (type-error () t))
+
+;; A traced generic function takes new methods and stays traced.
+(progn
+  (untrace)
+  (defgeneric corpus-traced (x))
+  (trace corpus-traced)
+  (defmethod corpus-traced ((x integer)) (* x 2))
+  (prog1 (and (equal (trace) '(corpus-traced))
+              (plusp (length (with-output-to-string (*trace-output*)
+                               (assert (eql (corpus-traced 4) 8))))))
+    (untrace)))
+
+;; Documentation kept on a function object.
+(let ((fn (lambda () nil)))
+  (and (null (documentation fn t))
+       (equal (setf (documentation fn 'function) "Kept.") "Kept.")
+       (equal (documentation fn t) "Kept.")))
+
+;; ed starts no editor for a function, nor without one named.
+(handler-case (progn (ed 'car) nil) (error () t))
+(handler-case (progn (cl::%edit-with nil nil) nil) (error () t))
+(handler-case (progn (ed "a.lisp" nil) nil) (program-error () t))
+
+;; Structures laid out as lists and vectors.
+(progn
+  (defstruct (corpus-list-point (:type list) :named (:initial-offset 1)) x (y 2))
+  (let ((point (make-corpus-list-point :x 1)))
+    (and (equal point '(nil corpus-list-point 1 2))
+         (corpus-list-point-p point)
+         (not (corpus-list-point-p '(nil other 1 2)))
+         (eql (corpus-list-point-y point) 2)
+         (progn (setf (corpus-list-point-x point) 5) (equal point '(nil corpus-list-point 5 2)))
+         (not (eq (copy-corpus-list-point point) point))
+         (null (find-class 'corpus-list-point nil)))))
+(progn
+  (defstruct (corpus-list-base (:type list)) a)
+  (defstruct (corpus-list-more (:type list) (:include corpus-list-base (a 7)) :named) b)
+  (equal (make-corpus-list-more :b 3) '(7 corpus-list-more 3)))
+(progn
+  (defstruct (corpus-vector-pair (:type vector) (:constructor corpus-pair-of (left right))) left right)
+  (equalp (corpus-pair-of 1 2) #(1 2)))
+(progn
+  (defstruct (corpus-bits (:type (vector bit)) (:initial-offset 1)) (low 1) (high 0))
+  (let ((bits (make-corpus-bits)))
+    (and (equal bits #*010)
+         (progn (setf (corpus-bits-high bits) 1) (eql (corpus-bits-high bits) 1)))))
+(handler-case (progn (macroexpand-1 '(defstruct (corpus-bad (:type (vector bit)) :named) a)) nil)
+  (error () t))
+(handler-case (progn (macroexpand-1 '(defstruct (corpus-bad (:type hash-table)) a)) nil)
+  (error () t))
+(handler-case (progn (macroexpand-1 '(defstruct (corpus-bad (:type list) (:predicate corpus-bad-p)) a)) nil)
+  (error () t))
+(handler-case (progn (macroexpand-1 '(defstruct (corpus-bad (:type list) (:include corpus-list-point-missing)) a)) nil)
+  (error () t))

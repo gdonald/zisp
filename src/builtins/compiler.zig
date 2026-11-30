@@ -28,6 +28,7 @@ pub fn registerCompiler(ev: *Evaluator) !void {
     function.asFunction(try ev.defineNative("%MACROEXPAND-1", &macroexpand1Fn)).preserves_values = true;
     function.asFunction(try ev.defineNative("%MACROEXPAND", &macroexpandFn)).preserves_values = true;
     _ = try ev.defineNative("%DISASSEMBLY", &disassemblyFn);
+    _ = try ev.defineNative("%BYTECODE-FUNCTION-P", &bytecodeFunctionPFn);
     _ = try ev.defineNative("%FUNCTION-CONSTANTS", &functionConstantsFn);
     _ = try ev.defineNative("%CALL-CACHE-COUNTERS", &callCacheCountersFn);
     _ = try ev.defineNative("%RESET-CALL-CACHE-COUNTERS", &resetCallCacheCountersFn);
@@ -121,6 +122,12 @@ fn macroexpandFn(p: *anyopaque, args: []const Value) Error!Value {
 fn compiledCode(ev: *Evaluator, fn_v: Value) Error!*const bytecode.Code {
     if (!function.isCompiled(fn_v)) return ev.typeMismatch(fn_v, "COMPILED-FUNCTION");
     return function.asFunction(fn_v).payload.compiled.code;
+}
+
+fn bytecodeFunctionPFn(p: *anyopaque, args: []const Value) Error!Value {
+    _ = p;
+    if (args.len != 1) return Error.WrongArgCount;
+    return if (function.isCompiled(args[0])) value.T else value.NIL;
 }
 
 /// `(%function-constants function)`: the constant pool of a compiled

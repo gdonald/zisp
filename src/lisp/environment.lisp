@@ -108,8 +108,56 @@ in PACKAGE when it is given, and those in any package otherwise."
     (prin1 symbol)
     (when (boundp symbol) (write-string " (bound)"))
     (when (fboundp symbol) (write-string " (fbound)")))
-  (terpri)
+  (fresh-line)
   (values))
+
+;;; --- the editor ---
+
+(defun %split-on-spaces (text)
+  (let ((words nil) (start nil))
+    (dotimes (index (length text))
+      (if (char= (char text index) #\Space)
+          (when start (push (subseq text start index) words) (setq start nil))
+          (unless start (setq start index))))
+    (when start (push (subseq text start) words))
+    (nreverse words)))
+
+(defun %edit-with (command x)
+  (let ((words (and command (%split-on-spaces command)))
+        (file (cond ((null x) nil)
+                    ((or (stringp x) (pathnamep x)) (namestring (merge-pathnames x)))
+                    (t (error "No source file is recorded for ~S." x)))))
+    (unless words
+      (error "Set VISUAL or EDITOR to the editor ed runs."))
+    (multiple-value-bind (code reason)
+        (%run-on-terminal (car words) (append (cdr words) (and file (list file))))
+      (unless code
+        (error "The editor ~A did not start: ~A" (car words) reason)))
+    nil))
+
+(defun ed (&optional x)
+  "Run the editor VISUAL or EDITOR names on the file X designates, or
+with no file when X is NIL."
+  (%edit-with (and (fboundp '%run-on-terminal)
+                   (or (%getenv "VISUAL") (%getenv "EDITOR")))
+              x))
+
+;;; --- the heap ---
+
+(defun room (&optional (detail :default))
+  "Print the heap figures to *standard-output*: the live bytes and the
+collections so far, or every figure when DETAIL is T. Return them as a
+property list."
+  (unless (member detail '(t nil :default))
+    (error 'type-error :datum detail :expected-type '(member t nil :default)))
+  (let ((figures (%room)))
+    (fresh-line)
+    (if (eq detail t)
+        (loop for (name figure) on figures by #'cddr
+              do (format t "~A: ~:[~D~;~{~D~^ ~}~]~%" name (listp figure) figure))
+        (format t "~D live bytes, ~D collections~%"
+                (getf figures :live-bytes) (getf figures :collections)))
+    figures))
 
 ;;; --- characters and integers from text ---
 

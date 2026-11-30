@@ -26,6 +26,7 @@ fn evaluator(p: *anyopaque) *Evaluator {
 pub fn registerZig(ev: *Evaluator) !void {
     if (!available) return;
     function.asFunction(try ev.defineNative("%RUN-PROGRAM", &runProgramFn)).preserves_values = true;
+    function.asFunction(try ev.defineNative("%RUN-ON-TERMINAL", &runOnTerminalFn)).preserves_values = true;
     _ = try ev.defineNative("%GETENV", &getenvFn);
     _ = try ev.defineNative("%SHA256-HEX", &sha256HexFn);
     _ = try ev.defineNative("%ZIG-PRINTER-SOURCE", &printerSourceFn);
@@ -34,6 +35,52 @@ pub fn registerZig(ev: *Evaluator) !void {
 fn stringArg(ev: *Evaluator, v: Value) Error![]u8 {
     if (!heap.isString(v)) return Error.TypeError;
     return heap.stringUtf8Alloc(ev.allocator, v);
+}
+
+fn commandLine(ev: *Evaluator, program: Value, arguments: Value) Error!std.ArrayList([]const u8) {
+    var argv: std.ArrayList([]const u8) = .empty;
+    errdefer freeCommandLine(ev, &argv);
+    try argv.append(ev.allocator, try stringArg(ev, program));
+    var rest = arguments;
+    while (rest.isCons()) : (rest = heap.cdr(rest)) {
+        try argv.append(ev.allocator, try stringArg(ev, heap.car(rest)));
+    }
+    if (!rest.equalsRaw(value.NIL)) return Error.TypeError;
+    return argv;
+}
+
+fn freeCommandLine(ev: *Evaluator, argv: *std.ArrayList([]const u8)) void {
+    for (argv.items) |arg| ev.allocator.free(arg);
+    argv.deinit(ev.allocator);
+}
+
+fn exitCode(term: std.process.Child.Term) i64 {
+    return switch (term) {
+        .exited => |exit_code| exit_code,
+        .signal => |signal| 128 + @as(i64, @backingInt(signal)),
+        // The wait asks only for exits, so stops and continues are never reported.
+        .stopped, .unknown => unreachable,
+    };
+}
+
+/// `(%run-on-terminal program arguments)` runs `program` with the list
+/// of strings `arguments` on zisp's own standard input, output and error,
+/// waits for it, and returns its exit code. A program that cannot be
+/// started returns NIL and the reason as the second value.
+fn runOnTerminalFn(p: *anyopaque, args: []const Value) Error!Value {
+    const ev = evaluator(p);
+    if (args.len != 2) return Error.WrongArgCount;
+    const io = ev.io orelse return Error.FileError;
+    var argv = try commandLine(ev, args[0], args[1]);
+    defer freeCommandLine(ev, &argv);
+
+    var child = std.process.spawn(io, .{ .argv = argv.items }) catch |err| {
+        return ev.setValues(&.{ value.NIL, try ev.heap.allocString(@errorName(err)) });
+    };
+    const term = child.wait(io) catch |err| {
+        return ev.setValues(&.{ value.NIL, try ev.heap.allocString(@errorName(err)) });
+    };
+    return ev.setValues(&.{ Value.fromFixnum(exitCode(term)), value.NIL });
 }
 
 /// `(%run-program program arguments directory)` runs `program` with the
@@ -47,17 +94,8 @@ fn runProgramFn(p: *anyopaque, args: []const Value) Error!Value {
     if (args.len != 3) return Error.WrongArgCount;
     const io = ev.io orelse return Error.FileError;
 
-    var argv: std.ArrayList([]const u8) = .empty;
-    defer {
-        for (argv.items) |arg| ev.allocator.free(arg);
-        argv.deinit(ev.allocator);
-    }
-    try argv.append(ev.allocator, try stringArg(ev, args[0]));
-    var rest = args[1];
-    while (rest.isCons()) : (rest = heap.cdr(rest)) {
-        try argv.append(ev.allocator, try stringArg(ev, heap.car(rest)));
-    }
-    if (!rest.equalsRaw(value.NIL)) return Error.TypeError;
+    var argv = try commandLine(ev, args[0], args[1]);
+    defer freeCommandLine(ev, &argv);
     const directory = try stringArg(ev, args[2]);
     defer ev.allocator.free(directory);
 
@@ -71,12 +109,7 @@ fn runProgramFn(p: *anyopaque, args: []const Value) Error!Value {
     defer ev.allocator.free(result.stdout);
     defer ev.allocator.free(result.stderr);
 
-    const code: i64 = switch (result.term) {
-        .exited => |exit_code| exit_code,
-        .signal => |signal| 128 + @as(i64, @backingInt(signal)),
-        // The wait asks only for exits, so stops and continues are never reported.
-        .stopped, .unknown => unreachable,
-    };
+    const code = exitCode(result.term);
     var held = ev.heap.protect();
     defer held.close();
     try held.push(try ev.heap.allocString(result.stdout));

@@ -322,7 +322,8 @@ off: every allocation then goes straight to the tenured space and is
 reclaimed by marking and sweeping, which is the collector without
 generations. That is what `zig build boyer` measures the generational
 collector against. `(room)` returns the
-heap figures as a property list, and `(room t)` prints them as well.
+heap figures as a property list and prints the live bytes and the
+collection count to `*standard-output*`. `(room t)` prints every figure.
 
 Among those figures are what the collector has cost: `:gc-time-ns` is
 how long collections have taken in total, `:gc-pause-max-ns` the longest

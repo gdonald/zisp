@@ -1005,7 +1005,7 @@ by name only."
 (defun %existing-generic-function (name)
   (when (and (fboundp name)
              (not (and (symbolp name) (or (special-operator-p name) (macro-function name)))))
-    (let ((function (fdefinition name)))
+    (let ((function (%untraced-fdefinition name)))
       (if (%generic-function-p function)
           function
           nil))))
@@ -1017,7 +1017,7 @@ by name only."
   (when (and (symbolp name) (or (special-operator-p name) (macro-function name)))
     (%program-error "~S names a macro or special operator, so it cannot be a generic function."
                     name))
-  (when (and (fboundp name) (not (%generic-function-p (fdefinition name))))
+  (when (and (fboundp name) (not (%generic-function-p (%untraced-fdefinition name))))
     (%program-error "~S names an ordinary function, so it cannot be a generic function."
                     name)))
 
@@ -2760,9 +2760,14 @@ finds under NAME after it was renamed is not, and a new class is made."
   (declare (ignore doc-type))
   (%combination-ref x documentation))
 
+(defvar *%function-documentation* (make-hash-table :test 'eq))
+
 (defmethod documentation ((x function) doc-type)
   (declare (ignore doc-type))
-  nil)
+  (values (gethash x *%function-documentation*)))
+(defmethod (setf documentation) (new-value (x function) doc-type)
+  (declare (ignore doc-type))
+  (setf (gethash x *%function-documentation*) new-value))
 
 ;;; --- with-slots, with-accessors ---
 
