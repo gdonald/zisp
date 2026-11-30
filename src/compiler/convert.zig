@@ -984,6 +984,9 @@ pub const Converter = struct {
             return self.constant(value.NIL);
         }
         if (eql(u8, name, "DEFUN")) return self.convertDefun(args);
+        if (eql(u8, name, "DEFMACRO") and (self.vars.items.len > 0 or self.functions.items.len > 0)) {
+            return self.convertLexicalDefmacro(args);
+        }
         if (eql(u8, name, "DESTRUCTURING-BIND")) return self.convertDestructuringBind(args);
         if (eql(u8, name, "QUASIQUOTE")) {
             const expansion = try quasiquote.expand(self.ev, try oneArg(args));
@@ -1229,6 +1232,18 @@ pub const Converter = struct {
         } });
     }
 
+    /// A `defmacro` inside lexical bindings, as a macro function that
+    /// closes over them.
+    fn convertLexicalDefmacro(self: *Converter, args: Value) Error!*Node {
+        if (!args.isCons() or !heap.cdr(args).isCons()) return Error.BadArgList;
+        const name = heap.car(args);
+        if (!name.isSymbol()) return Error.TypeError;
+        try lambda_list.validate(self.ev, heap.car(heap.cdr(args)), true);
+        const helper = symbol_mod.symbol(try self.ev.interner.intern("%LEXICAL-DEFMACRO")).function_cell;
+        const expansion = try self.ev.callFunction(helper, &.{ name, heap.car(heap.cdr(args)), heap.cdr(heap.cdr(args)) });
+        return self.convert(try self.keep(expansion));
+    }
+
     fn convertMacrolet(self: *Converter, args: Value) Error!*Node {
         if (!args.isCons()) return Error.BadArgList;
         const function_mark = self.functions.items.len;
@@ -1306,6 +1321,7 @@ pub const Converter = struct {
             const name = heap.car(def);
             if (!name.isSymbol()) return Error.TypeError;
             if (symbol_mod.symbol(name).special or symbol_mod.symbol(name).constant) return Error.ProgramError;
+            if (lambda_list.declaresSpecial(self.ev, heap.cdr(args), name)) return Error.ProgramError;
             const after = heap.cdr(def);
             if (!after.isCons() or !heap.cdr(after).equalsRaw(value.NIL)) return Error.BadArgList;
             const marker = try self.keep(try self.ev.heap.allocStructure(marker_name, &.{heap.car(after)}));
@@ -1564,8 +1580,9 @@ pub const Converter = struct {
     /// the compilation once its frames are kept.
     fn convertMacroexpand(self: *Converter, args: Value, native: Value) Error!*Node {
         if (!args.isCons()) return Error.BadArgList;
-        const form = try self.convert(heap.car(args));
         const after = heap.cdr(args);
+        if (after.isCons() and !heap.cdr(after).equalsRaw(value.NIL)) return self.node(.{ .call_global = .{ .sym = native, .args = try self.convertArgs(args) } });
+        const form = try self.convert(heap.car(args));
         const environment = if (after.isCons())
             try self.convert(heap.car(after))
         else blk: {

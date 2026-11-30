@@ -126,28 +126,14 @@ pub const Emitter = struct {
         return self.allocSlot(.{ .raw = 0 });
     }
 
-    /// The pool entry for `v`. Constants that are `equal` share one.
+    /// The pool entry for `v`. Constants that are `eql` share one, since
+    /// `compile` keeps a literal the identical object it was in the form.
     fn constant(self: *Emitter, v: Value) Error!u32 {
         for (self.constants.items, 0..) |held, i| {
-            var budget: usize = COMPARE_BUDGET;
-            if (similar(held, v, &budget)) return @intCast(i);
+            if (equality.eql(held, v)) return @intCast(i);
         }
         try self.constants.append(self.arena, v);
         return @intCast(self.constants.items.len - 1);
-    }
-
-    /// How many conses two constants are compared through before they
-    /// are taken to differ, which is what stops a circular one.
-    const COMPARE_BUDGET: usize = 4096;
-
-    fn similar(a: Value, b: Value, budget: *usize) bool {
-        if (a.isCons() and b.isCons()) {
-            if (budget.* == 0) return false;
-            budget.* -= 1;
-            return similar(heap.car(a), heap.car(b), budget) and similar(heap.cdr(a), heap.cdr(b), budget);
-        }
-        if (a.isCons() or b.isCons()) return false;
-        return equality.equal(a, b);
     }
 
     fn loadConstant(self: *Emitter, v: Value) Error!void {

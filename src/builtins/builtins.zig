@@ -963,7 +963,7 @@ fn symbolpFn(p: *anyopaque, args: []const Value) Error!Value {
 fn functionpFn(p: *anyopaque, args: []const Value) Error!Value {
     _ = p;
     if (args.len != 1) return Error.WrongArgCount;
-    return boolv(function.isFunction(args[0]) and !function.isMacro(args[0]));
+    return boolv(function.isFunction(args[0]));
 }
 
 fn numberpFn(p: *anyopaque, args: []const Value) Error!Value {

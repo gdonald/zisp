@@ -63,3 +63,18 @@ in scope there. Passing it to `macroexpand`, `macroexpand-1` or
 
 The environment is only valid while the macro that received it is
 running.
+
+## Macro functions
+
+`macro-function` returns a function of two arguments, the call form and
+the environment, that returns the expansion. `(setf macro-function)`
+makes a symbol a global macro that expands through the function it is
+given:
+
+```lisp
+(setf (macro-function 'first-of) (macro-function 'pop))
+(let ((x (list 1 2))) (list (first-of x) x))   ; => (1 (2))
+```
+
+A `defmacro` inside `let`, `flet` or another binding form closes over
+those bindings, interpreted and compiled alike.

@@ -753,7 +753,7 @@ Every test the suite's own driver runs passes, interpreted and compiled. The per
 - [ ] 11.4. Evaluation
   - [x] 11.4.1. `symbols/`: 0 failures
   - [x] 11.4.2. `packages/`: 0 failures
-  - [ ] 11.4.3. `eval-and-compile/`: 0 failures, including `compile-file` and `load` of the files it writes, `macroexpand` environments and `define-compiler-macro`
+  - [x] 11.4.3. `eval-and-compile/`: 0 failures, including `compile-file` and `load` of the files it writes, `macroexpand` environments and `define-compiler-macro`
   - [ ] 11.4.4. `data-and-control-flow/`: 0 failures
   - [ ] 11.4.5. `environment/`: 0 failures, including `describe`, `inspect`, `time`, `room`, `ed`, `dribble`, `apropos` and the `decode-universal-time` family
 - [ ] 11.5. Data types

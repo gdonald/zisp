@@ -332,12 +332,14 @@ fn symbolMacrolet(ev: *Evaluator, args: Value) Error!Value {
         const name = heap.car(def);
         if (!name.isSymbol()) return Error.TypeError;
         if (symbol_mod.symbol(name).special or symbol_mod.symbol(name).constant) return Error.ProgramError;
+        if (lambda_list.declaresSpecial(ev, body, name)) return Error.ProgramError;
         const after_name = heap.cdr(def);
         if (!after_name.isCons() or !heap.cdr(after_name).equalsRaw(value.NIL)) return Error.BadArgList;
         const marker = try ev.heap.allocStructure(marker_name, &.{heap.car(after_name)});
         try frame.bind(ev.env.frameAllocator(), name, marker);
         rest = heap.cdr(rest);
     }
+    try lambda_list.markFreeSpecials(ev, frame, body);
 
     return prognBody(ev, body);
 }

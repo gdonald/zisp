@@ -722,6 +722,10 @@ KEYS unless the first :allow-other-keys among them is true."
   object)
 
 (defun proclaim (declaration)
+  (let ((tail declaration))
+    (tagbody next (when (consp tail) (setq tail (cdr tail)) (go next)))
+    (when (or (atom declaration) tail)
+      (error 'type-error :datum declaration :expected-type 'list)))
   (%proclaim declaration)
   nil)
 
@@ -837,6 +841,41 @@ KEYS unless the first :allow-other-keys among them is true."
       (setf (gethash name *%compiler-macros*) new-function)
       (remhash name *%compiler-macros*))
   new-function)
+
+(defun (setf macro-function) (new-function symbol &optional environment)
+  (declare (ignore environment))
+  (eval `(defmacro ,symbol (&whole form &environment environment &rest arguments)
+           (declare (ignore arguments))
+           (funcall ',new-function form environment)))
+  new-function)
+
+;; A defmacro the compiler meets inside lexical bindings, as a macro
+;; function that closes over them.
+(defun %lexical-defmacro (name lambda-list body)
+  (let ((whole (gensym "WHOLE"))
+        (environment (gensym "ENVIRONMENT"))
+        (parameters '()))
+    (when (and (consp lambda-list) (eq (car lambda-list) '&whole))
+      (setq whole (cadr lambda-list) lambda-list (cddr lambda-list)))
+    (tagbody
+     next
+       (when lambda-list
+         (if (atom lambda-list)
+             (setq parameters (list* lambda-list '&rest parameters) lambda-list nil)
+             (let ((item (pop lambda-list)))
+               (if (eq item '&environment)
+                   (setq environment (pop lambda-list))
+                   (push item parameters))))
+         (go next)))
+    (when (and (stringp (car body)) (cdr body)) (pop body))
+    `(progn
+       (setf (macro-function ',name)
+             (lambda (,whole ,environment)
+               (declare (ignorable ,whole ,environment))
+               (destructuring-bind ,(nreverse parameters) (cdr ,whole)
+                 ,@(%leading-declares body)
+                 (block ,name ,@(%strip-declares body)))))
+       ',name)))
 
 ;; The arguments of a (funcall #'name ...) form start one place later
 ;; than those of a (name ...) form, and &whole is the form either way.
@@ -973,7 +1012,7 @@ KEYS unless the first :allow-other-keys among them is true."
 
 (defmacro locally (&body body)
   (if (and (consp (car body)) (eq (caar body) 'declare))
-      `(locally ,@(cdr body))
+      `(let () ,@body)
       `(progn ,@body)))
 
 (defmacro nth-value (n form)

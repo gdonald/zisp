@@ -270,6 +270,12 @@ evaluates one top-level form at a time. Nowhere else is safe, because
 the copy moves objects and a native builtin part-way through its work
 holds values in Zig locals nothing can write back into.
 
+A nested `load` reads its forms while the form that called it is still
+being evaluated, so a collection at the top of its loop cannot move
+objects. It sweeps the nursery in place, and the nursery still counts as
+full afterwards. The next collection inside that `load` waits until half
+a nursery more has been allocated.
+
 That is where the copy runs. A form that allocates for a long time does
 not wait for it: the first young allocation the nursery cannot serve is
 served from the tenured space and records the spill, and a collection

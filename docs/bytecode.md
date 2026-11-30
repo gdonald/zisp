@@ -76,7 +76,7 @@ and the values it closed over. Its code holds:
 
 - the instructions;
 - the constants they refer to, in a pool of the function's own, where
-  constants that are `equal` share one entry;
+  constants that are `eql` share one entry;
 - one jump table for each dynamic `tagbody`;
 - how many required and optional parameters it takes, whether it takes
   `&rest` or `&key`, how many other slots it needs, and the most values

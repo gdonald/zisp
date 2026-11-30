@@ -100,6 +100,8 @@ pub const Evaluator = struct {
     // Symbols the evaluator looks for on every form of some kind,
     // interned on first use rather than by name each time.
     sym_symbol_macro: Value = .{ .raw = 0 },
+    sym_function: Value = .{ .raw = 0 },
+    sym_lambda: Value = .{ .raw = 0 },
     sym_macroexpand_hook: Value = .{ .raw = 0 },
     sym_funcall: Value = .{ .raw = 0 },
     sym_environment: Value = .{ .raw = 0 },
@@ -737,6 +739,15 @@ pub const Evaluator = struct {
                 try held.push(expanded);
                 return self.eval(expanded);
             }
+            return self.applyFunction(fn_v, form);
+        }
+
+        if (head.isCons()) {
+            const lambda_name = try self.cachedSymbol(&self.sym_lambda, "LAMBDA");
+            if (!heap_mod.car(head).equalsRaw(lambda_name)) return Error.NotCallable;
+            const function_name = try self.cachedSymbol(&self.sym_function, "FUNCTION");
+            const handler = self.lookupSpecialForm(function_name) orelse return Error.NotCallable;
+            const fn_v = try handler(self, try self.heap.allocCons(head, value.NIL));
             return self.applyFunction(fn_v, form);
         }
 

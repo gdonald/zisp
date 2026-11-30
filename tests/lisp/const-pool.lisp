@@ -1,8 +1,9 @@
 ;; Every form here must evaluate to T.
 ;;
 ;; Each compiled function carries its own constant pool. Inside one
-;; function, constants that are equal share an entry; two functions
-;; never share one.
+;; function, constants that are eql share an entry, and two literals that
+;; are only equal keep their own, so each stays the object the source
+;; held. Two functions never share one.
 
 (progn
   (defun const-pool-first () '(1 2 3))
@@ -24,15 +25,15 @@
        (equal second-pool '((1 2 3)))
        (not (eq (car first-pool) (car second-pool)))))
 
-(equal (cl::%function-constants #'const-pool-twice) '((1 2 3) list))
+(equal (cl::%function-constants #'const-pool-twice) '((1 2 3) (1 2 3) list))
 
 (let ((made (const-pool-twice)))
-  (eq (first made) (second made)))
+  (not (eq (first made) (second made))))
 
-(let ((listing (with-output-to-string (*standard-output*) (disassemble 'const-pool-twice))))
-  (let ((pool (subseq listing (search "Constants:" listing))))
-    (and (search "(1 2 3)" pool)
-         (null (search "(1 2 3)" pool :start2 (1+ (search "(1 2 3)" pool)))))))
+(progn
+  (defun const-pool-same-symbol () (list 'repeated 'repeated))
+  (compile 'const-pool-same-symbol)
+  (equal (cl::%function-constants #'const-pool-same-symbol) '(repeated list)))
 
 (let ((result t))
   (with-output-to-string (*standard-output*)
