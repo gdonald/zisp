@@ -129,7 +129,7 @@ test "concatenate builds a string, a list or a vector" {
     try fx.expectText("(concatenate 'base-string \"ab\" \"c\")", "abc");
     try fx.expectT("(equal (concatenate 'null) nil)");
     try fx.expectT("(equal (concatenate 'list #(1) '(2)) '(1 2))");
-    try fx.expectFix("(length (concatenate 'simple-array #(1) '(2)))", 2);
+    try fx.expectFix("(length (concatenate 'simple-vector #(1) '(2)))", 2);
 }
 
 // --- map ---
@@ -213,7 +213,7 @@ test "reduce checks its argument count" {
     const fx = try newFx();
     defer fx.deinit(testing.allocator);
     try fx.expectErr(Error.WrongArgCount, "(reduce #'+)");
-    try fx.expectErr(Error.WrongArgCount, "(reduce #'+ '(1) :key)");
+    try fx.expectErr(Error.ProgramError, "(reduce #'+ '(1) :key)");
 }
 
 // --- searching and counting ---
@@ -278,7 +278,7 @@ test "the sequence keyword arguments are checked" {
     const fx = try newFx();
     defer fx.deinit(testing.allocator);
     try fx.expectErr(Error.WrongArgCount, "(count 1)");
-    try fx.expectErr(Error.WrongArgCount, "(count 1 '(1) :key)");
+    try fx.expectErr(Error.ProgramError, "(count 1 '(1) :key)");
     try fx.expectErr(Error.ProgramError, "(count 1 '(1) :frob 2)");
     try fx.expectErr(Error.ProgramError, "(count 1 '(1) :test #'eql :test-not #'eql)");
     try fx.expectErr(Error.ProgramError, "(count-if #'oddp '(1) :test #'eql)");
@@ -438,4 +438,11 @@ test "search applies :key and :test" {
     defer fx.deinit(testing.allocator);
     try fx.expectFix("(search '(2) '(1 -2) :key #'abs)", 1);
     try fx.expectFix("(search \"B\" \"abc\" :test #'char-equal)", 1);
+}
+
+test "a dotted list is a type error that frees the elements gathered before its tail" {
+    const fx = try newFx();
+    defer fx.deinit(testing.allocator);
+    try fx.expectErr(Error.TypeError, "(find 9 '(1 2 . 3))");
+    try fx.expectErr(Error.TypeError, "(map 'list #'1+ '(1 2 . 3))");
 }

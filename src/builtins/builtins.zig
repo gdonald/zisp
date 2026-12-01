@@ -270,7 +270,7 @@ pub fn loadBootSources(ev: *Evaluator) !void {
 fn rplacaFn(p: *anyopaque, args: []const Value) Error!Value {
     const ev = evaluator(p);
     if (args.len != 2) return Error.WrongArgCount;
-    if (!args[0].isCons()) return Error.TypeError;
+    if (!args[0].isCons()) return ev.typeMismatch(args[0], "CONS");
     heap.setCar(ev.heap, args[0], args[1]);
     return args[0];
 }
@@ -278,7 +278,7 @@ fn rplacaFn(p: *anyopaque, args: []const Value) Error!Value {
 fn rplacdFn(p: *anyopaque, args: []const Value) Error!Value {
     const ev = evaluator(p);
     if (args.len != 2) return Error.WrongArgCount;
-    if (!args[0].isCons()) return Error.TypeError;
+    if (!args[0].isCons()) return ev.typeMismatch(args[0], "CONS");
     heap.setCdr(ev.heap, args[0], args[1]);
     return args[0];
 }
@@ -490,7 +490,7 @@ fn setEltFn(p: *anyopaque, args: []const Value) Error!Value {
         }
         return Error.TypeError;
     }
-    return setElementOf(args[0], args[1], args[2]);
+    return setElementOf(ev, args[0], args[1], args[2]);
 }
 
 /// One element of a vector or a string, bounds-checked.
@@ -507,19 +507,15 @@ fn elementOf(seq: Value, index_v: Value) Error!Value {
     return slots[i];
 }
 
-fn setElementOf(seq: Value, index_v: Value, new_value: Value) Error!Value {
+fn setElementOf(ev: *Evaluator, seq: Value, index_v: Value, new_value: Value) Error!Value {
     const i = try eltIndex(index_v);
     if (heap.isString(seq)) {
-        const chars = heap.asString(seq).slice();
-        if (i >= chars.len) return Error.TypeError;
-        if (new_value.tag() != .char) return Error.TypeError;
-        chars[i] = new_value.toChar();
-        return new_value;
+        if (i >= heap.asString(seq).len) return Error.TypeError;
+    } else {
+        if (!heap.isArray(seq)) return ev.typeMismatch(seq, "SEQUENCE");
+        if (i >= heap.arrayActive(seq).len) return Error.TypeError;
     }
-    if (!heap.isArray(seq)) return Error.TypeError;
-    const slots = heap.arrayActive(seq);
-    if (i >= slots.len) return Error.TypeError;
-    slots[i] = new_value;
+    try arrays.storeAt(ev.heap, seq, i, new_value);
     return new_value;
 }
 
@@ -577,24 +573,49 @@ fn copyStructureFn(p: *anyopaque, args: []const Value) Error!Value {
 
 // --- member ---
 
-/// `(member item list &key test key)`. Default test is eql (raw identity).
-/// `:test` and `:key` as accepted by `member` and `assoc`.
+/// The `:test`, `:test-not` and `:key` arguments of `member` and `assoc`.
+/// The leftmost occurrence of a repeated keyword is the one used.
 const TestAndKey = struct {
-    test_fn: ?Value,
-    key_fn: ?Value,
+    test_fn: ?Value = null,
+    test_not_fn: ?Value = null,
+    key_fn: ?Value = null,
 
     fn parse(ev: *Evaluator, opts: []const Value) Error!TestAndKey {
-        if (opts.len % 2 != 0) return Error.WrongArgCount;
-        var result = TestAndKey{ .test_fn = null, .key_fn = null };
+        if (opts.len % 2 != 0) return Error.ProgramError;
         const test_kw = try ev.interner.internKeyword("TEST");
+        const test_not_kw = try ev.interner.internKeyword("TEST-NOT");
         const key_kw = try ev.interner.internKeyword("KEY");
+        const allow_kw = try ev.interner.internKeyword("ALLOW-OTHER-KEYS");
+        var allow_other_keys = false;
         var i: usize = 0;
         while (i < opts.len) : (i += 2) {
+            if (opts[i].equalsRaw(allow_kw)) {
+                allow_other_keys = !isNil(opts[i + 1]);
+                break;
+            }
+        }
+        var result = TestAndKey{};
+        var test_seen = false;
+        var test_not_seen = false;
+        var key_seen = false;
+        i = 0;
+        while (i < opts.len) : (i += 2) {
+            const designator = opts[i + 1];
             if (opts[i].equalsRaw(test_kw)) {
-                result.test_fn = try resolveCallee(ev, opts[i + 1]);
+                if (test_seen) continue;
+                test_seen = true;
+                result.test_fn = try resolveCallee(ev, designator);
+            } else if (opts[i].equalsRaw(test_not_kw)) {
+                if (test_not_seen) continue;
+                test_not_seen = true;
+                result.test_not_fn = try resolveCallee(ev, designator);
             } else if (opts[i].equalsRaw(key_kw)) {
-                result.key_fn = try resolveCallee(ev, opts[i + 1]);
-            } else return Error.ProgramError;
+                if (key_seen) continue;
+                key_seen = true;
+                if (!isNil(designator)) result.key_fn = try resolveCallee(ev, designator);
+            } else if (!opts[i].equalsRaw(allow_kw) and !allow_other_keys) {
+                return Error.ProgramError;
+            }
         }
         return result;
     }
@@ -603,7 +624,10 @@ const TestAndKey = struct {
         var elem = elem_in;
         if (self.key_fn) |k| elem = try ev.callFunction(k, &.{elem});
         if (self.test_fn) |t| {
-            return !(try ev.callFunction(t, &.{ item, elem })).equalsRaw(value.NIL);
+            return !isNil(try ev.callFunction(t, &.{ item, elem }));
+        }
+        if (self.test_not_fn) |t| {
+            return isNil(try ev.callFunction(t, &.{ item, elem }));
         }
         return equality.eql(item, elem);
     }
@@ -618,10 +642,10 @@ fn assocFn(p: *anyopaque, args: []const Value) Error!Value {
     while (cur.isCons()) : (cur = heap.cdr(cur)) {
         const pair = heap.car(cur);
         if (isNil(pair)) continue;
-        if (!pair.isCons()) return Error.TypeError;
+        if (!pair.isCons()) return ev.typeMismatch(pair, "LIST");
         if (try opts.matches(ev, args[0], heap.car(pair))) return pair;
     }
-    if (!isNil(cur)) return Error.TypeError;
+    if (!isNil(cur)) return ev.typeMismatch(cur, "LIST");
     return value.NIL;
 }
 
@@ -634,7 +658,7 @@ fn memberFn(p: *anyopaque, args: []const Value) Error!Value {
     while (cur.isCons()) : (cur = heap.cdr(cur)) {
         if (try opts.matches(ev, args[0], heap.car(cur))) return cur;
     }
-    if (!isNil(cur)) return Error.TypeError;
+    if (!isNil(cur)) return ev.typeMismatch(cur, "LIST");
     return value.NIL;
 }
 
@@ -779,48 +803,53 @@ fn makeCxr(comptime seq: []const u8) function.NativeFn {
     }.f;
 }
 
-fn nthOf(n: i64, list: Value) Error!Value {
+fn nthOf(ev: *Evaluator, n: i64, list: Value) Error!Value {
     var v = list;
     var i: i64 = 0;
     while (i < n) : (i += 1) {
         if (isNil(v)) return value.NIL;
-        if (!v.isCons()) return Error.TypeError;
+        if (!v.isCons()) return ev.typeMismatch(v, "LIST");
         v = heap.cdr(v);
     }
     if (isNil(v)) return value.NIL;
-    if (!v.isCons()) return Error.TypeError;
+    if (!v.isCons()) return ev.typeMismatch(v, "LIST");
     return heap.car(v);
 }
 
 fn makeNth(comptime idx: i64) function.NativeFn {
     return struct {
         fn f(p: *anyopaque, args: []const Value) Error!Value {
-            _ = p;
             if (args.len != 1) return Error.WrongArgCount;
-            return nthOf(idx, args[0]);
+            return nthOf(evaluator(p), idx, args[0]);
         }
     }.f;
 }
 
+/// The index argument of `nth` and `nthcdr`, which is a non-negative
+/// integer. A bignum index is past the end of any list, so it is clamped.
+fn listIndex(ev: *Evaluator, index: Value) Error!i64 {
+    if (index.isFixnum()) {
+        if (index.toFixnum() < 0) return ev.typeMismatch(index, "UNSIGNED-BYTE");
+        return index.toFixnum();
+    }
+    if (heap.isBignum(index) and heap.asBignum(index).positive) return std.math.maxInt(i64);
+    return ev.typeMismatch(index, "UNSIGNED-BYTE");
+}
+
 fn nthFn(p: *anyopaque, args: []const Value) Error!Value {
-    _ = p;
+    const ev = evaluator(p);
     if (args.len != 2) return Error.WrongArgCount;
-    if (!args[0].isFixnum()) return Error.TypeError;
-    const n = args[0].toFixnum();
-    if (n < 0) return Error.TypeError;
-    return nthOf(n, args[1]);
+    return nthOf(ev, try listIndex(ev, args[0]), args[1]);
 }
 
 fn nthcdrFn(p: *anyopaque, args: []const Value) Error!Value {
-    _ = p;
+    const ev = evaluator(p);
     if (args.len != 2) return Error.WrongArgCount;
-    if (!args[0].isFixnum()) return Error.TypeError;
-    var n = args[0].toFixnum();
-    if (n < 0) return Error.TypeError;
+    var n = try listIndex(ev, args[0]);
     var v = args[1];
     while (n > 0) : (n -= 1) {
         if (isNil(v)) return value.NIL;
-        if (!v.isCons()) return Error.TypeError;
+        if (!v.isCons()) return ev.typeMismatch(v, "LIST");
         v = heap.cdr(v);
     }
     return v;
@@ -877,14 +906,14 @@ fn appendFn(p: *anyopaque, args: []const Value) Error!Value {
 }
 
 fn lengthFn(p: *anyopaque, args: []const Value) Error!Value {
-    _ = p;
+    const ev = evaluator(p);
     if (args.len != 1) return Error.WrongArgCount;
     const v = args[0];
     if (isNil(v) or v.isCons()) {
         var count: i64 = 0;
         var cur = v;
         while (!isNil(cur)) {
-            if (!cur.isCons()) return Error.TypeError;
+            if (!cur.isCons()) return ev.typeMismatch(cur, "LIST");
             count += 1;
             cur = heap.cdr(cur);
         }
@@ -893,11 +922,11 @@ fn lengthFn(p: *anyopaque, args: []const Value) Error!Value {
     if (v.tag() == .heap) {
         switch (heap.heapType(v)) {
             .string => return Value.fromFixnum(@intCast(heap.asString(v).len)),
-            .vector => return Value.fromFixnum(@intCast(heap.asArray(v).activeLen())),
-            else => return Error.TypeError,
+            .vector => if (heap.asArray(v).rank == 1) return Value.fromFixnum(@intCast(heap.asArray(v).activeLen())),
+            else => {},
         }
     }
-    return Error.TypeError;
+    return ev.typeMismatch(v, "SEQUENCE");
 }
 
 // --- equality ---
@@ -953,11 +982,10 @@ fn nullFn(p: *anyopaque, args: []const Value) Error!Value {
 }
 
 fn endpFn(p: *anyopaque, args: []const Value) Error!Value {
-    _ = p;
     if (args.len != 1) return Error.WrongArgCount;
     if (isNil(args[0])) return value.T;
     if (args[0].isCons()) return value.NIL;
-    return Error.TypeError;
+    return listMismatch(p, args[0]);
 }
 
 fn symbolpFn(p: *anyopaque, args: []const Value) Error!Value {
@@ -1183,7 +1211,8 @@ fn mapDriver(ev: *Evaluator, args: []const Value, comptime kind: MapKind) Error!
 
     while (true) {
         for (cursors) |c| {
-            if (!c.isCons()) return finishMap(kind, args, head);
+            if (isNil(c)) return finishMap(kind, args, head);
+            if (!c.isCons()) return ev.typeMismatch(c, "LIST");
         }
         for (cursors, 0..) |c, i| {
             call_args[i] = heap.car(c);

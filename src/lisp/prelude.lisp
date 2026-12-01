@@ -397,34 +397,30 @@ block named NAME."
              ,store-form
              (car ,old))))))
 
-(defun %getf-form (plist indicator)
-  (if (null plist)
-      nil
-      (if (eq (car plist) indicator)
-          (cadr plist)
-          (%getf-form (cddr plist) indicator))))
+(defun %bind-keyword-arguments (keys)
+  "Bindings evaluating each value form in KEYS once, in order, and the
+keyword arguments with those values in their place."
+  (let ((bindings nil)
+        (arguments nil))
+    (do ((walk keys (cddr walk)))
+        ((endp walk) (values (nreverse bindings) (nreverse arguments)))
+      (let ((temp (gensym)))
+        (setq bindings (cons (list temp (cadr walk)) bindings))
+        (setq arguments (list* temp (car walk) arguments))))))
 
-;; member keys only the list elements, so pushnew keys the item itself
-;; before the membership test (adjoin semantics, CLHS 5.1.2.5).
 (defmacro pushnew (&environment env item place &rest keys)
-  (let* ((keyfn (%getf-form keys :key))
-         (item-temp (gensym))
-         (probe (if keyfn `(funcall ,keyfn ,item-temp) item-temp)))
-    (if (%variable-place-p place env)
-        `(let ((,item-temp ,item))
-           (if (member ,probe ,place ,@keys)
-               ,place
-               (setq ,place (cons ,item-temp ,place))))
-        (multiple-value-bind (temps vals stores store-form access-form)
-            (get-setf-expansion place env)
-          (let ((list-temp (gensym)))
+  (let ((item-temp (gensym)))
+    (multiple-value-bind (key-bindings key-arguments) (%bind-keyword-arguments keys)
+      (if (%variable-place-p place env)
+          `(let* ((,item-temp ,item) ,@key-bindings)
+             (setq ,place (adjoin ,item-temp ,place ,@key-arguments)))
+          (multiple-value-bind (temps vals stores store-form access-form)
+              (get-setf-expansion place env)
             `(let* ((,item-temp ,item)
                     ,@(%pair-lists temps vals)
-                    (,list-temp ,access-form))
-               (if (member ,probe ,list-temp ,@keys)
-                   ,list-temp
-                   (let ((,(car stores) (cons ,item-temp ,list-temp)))
-                     ,store-form))))))))
+                    ,@key-bindings
+                    (,(car stores) (adjoin ,item-temp ,access-form ,@key-arguments)))
+               ,store-form))))))
 
 (defmacro incf (place &optional (delta 1) &environment env)
   (if (%variable-place-p place env)

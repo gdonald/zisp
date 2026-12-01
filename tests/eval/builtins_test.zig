@@ -568,7 +568,7 @@ test "assoc rejects a bad option, a non-pair entry, and a dotted alist" {
     defer fx.deinit(testing.allocator);
     try fx.expectErr(Error.WrongArgCount, "(assoc 'a)");
     try fx.expectErr(Error.ProgramError, "(assoc 'a '((a . 1)) :frob 2)");
-    try fx.expectErr(Error.WrongArgCount, "(assoc 'a '((a . 1)) :test)");
+    try fx.expectErr(Error.ProgramError, "(assoc 'a '((a . 1)) :test)");
     try fx.expectErr(Error.TypeError, "(assoc 'a '(7))");
     try fx.expectErr(Error.TypeError, "(assoc 'z '((a . 1) . 9))");
 }

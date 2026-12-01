@@ -135,6 +135,7 @@ test "what a finished call bound is not kept" {
 test "a pinned value comes through a collection, at its new address" {
     const fx = try Fixture.init(testing.allocator);
     defer fx.deinit(testing.allocator);
+    try collect.collect(&fx.ev);
     const held = try fx.heap.allocCons(Value.fromFixnum(7), value.NIL);
     try fx.ev.pin(held);
 

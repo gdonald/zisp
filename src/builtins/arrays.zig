@@ -442,7 +442,7 @@ fn simpleVectorIndex(ev: *Evaluator, v: Value, index_v: Value) Error!usize {
         !a.has_fill_pointer and a.displaced_to.equalsRaw(value.NIL);
     if (!simple) return ev.typeMismatch(v, "SIMPLE-VECTOR");
     if (!index_v.isFixnum() or index_v.toFixnum() < 0 or index_v.toFixnum() >= a.storage_len) {
-        return Error.TypeError;
+        return ev.typeMismatch(index_v, "FIXNUM");
     }
     return @intCast(index_v.toFixnum());
 }
@@ -450,7 +450,8 @@ fn simpleVectorIndex(ev: *Evaluator, v: Value, index_v: Value) Error!usize {
 fn svrefFn(p: *anyopaque, args: []const Value) Error!Value {
     const ev = evaluator(p);
     if (args.len != 2) return Error.WrongArgCount;
-    return heap.arrayElements(args[0])[try simpleVectorIndex(ev, args[0], args[1])];
+    const index = try simpleVectorIndex(ev, args[0], args[1]);
+    return heap.arrayElements(args[0])[index];
 }
 
 fn setSvrefFn(p: *anyopaque, args: []const Value) Error!Value {
@@ -661,7 +662,9 @@ fn pushTarget(v: Value) Error!PushTarget {
     return .{ .index = @intCast(a.fill_pointer), .capacity = a.totalSize() };
 }
 
-fn storeAt(h: *heap.Heap, v: Value, index: usize, element: Value) Error!void {
+/// Store `element` at `index` of the vector or string `v`, checking it
+/// fits the element type.
+pub fn storeAt(h: *heap.Heap, v: Value, index: usize, element: Value) Error!void {
     if (heap.isString(v)) {
         if (element.tag() != .char) return Error.TypeError;
         heap.asString(v).allocated()[index] = element.toChar();

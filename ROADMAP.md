@@ -757,8 +757,8 @@ Every test the suite's own driver runs passes, interpreted and compiled. The per
   - [x] 11.4.4. `data-and-control-flow/`: 0 failures
   - [x] 11.4.5. `environment/`: 0 failures, including `describe`, `inspect`, `time`, `room`, `ed`, `dribble`, `apropos` and the `decode-universal-time` family
 - [ ] 11.5. Data types
-  - [ ] 11.5.1. `cons/`: 0 failures
-  - [ ] 11.5.2. `sequences/`: 0 failures
+  - [x] 11.5.1. `cons/`: 0 failures
+  - [x] 11.5.2. `sequences/`: 0 failures
   - [ ] 11.5.3. `arrays/`: 0 failures, including displaced, adjustable and fill-pointer arrays of every specialized element type
   - [ ] 11.5.4. `strings/`: 0 failures
   - [ ] 11.5.5. `characters/`: 0 failures

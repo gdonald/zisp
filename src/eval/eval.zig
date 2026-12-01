@@ -409,7 +409,15 @@ pub const Evaluator = struct {
         defer self.allocator.free(printed);
         const made = try self.interner.makeUninterned(printed);
         try symbol_mod.plistPut(self.heap, base, key, made);
+        try symbol_mod.plistPut(self.heap, made, try self.interner.intern("%SETF-FUNCTION-BASE"), base);
         return made;
+    }
+
+    /// The symbol `name` is for when `name` holds the definition of
+    /// `(setf name)`, or null for any other symbol.
+    pub fn setfFunctionBase(self: *Evaluator, name: Value) Error!?Value {
+        if (symbol_mod.symbol(name).home != null) return null;
+        return symbol_mod.plistGet(name, try self.interner.intern("%SETF-FUNCTION-BASE"));
     }
 
     /// A type error for `datum`, which is not a function name, expecting

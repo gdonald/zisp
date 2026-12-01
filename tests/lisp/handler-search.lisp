@@ -151,7 +151,7 @@
 ;; did.
 (progn
   (ignore-errors (format nil "~{~A~}" 'a))
-  (equal (handler-case (nth 2 '(a . b))
+  (equal (handler-case (append 5 nil)
            (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))
          '(nil nil)))
 

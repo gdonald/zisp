@@ -39,6 +39,7 @@ const Tag = enum(u8) {
     pathname = 13,
     bit_vector = 14,
     byte_vector = 15,
+    setf_function_name = 16,
     _,
 };
 
@@ -124,6 +125,10 @@ pub const Writer = struct {
         if (self.indices.get(v.raw)) |index| return index;
         if (v.isFixnum() or v.isChar() or v.isSingleFloat()) return self.add(v);
         if (v.isSymbol()) {
+            if (try self.ev.setfFunctionBase(v)) |base| {
+                _ = try self.objectIndex(base);
+                return self.add(v);
+            }
             const sym = symbol_mod.symbol(v);
             if (sym.home) |pkg| _ = try self.nameIndex(pkg.name);
             _ = try self.nameIndex(sym.name);
@@ -255,6 +260,11 @@ pub const Writer = struct {
                     try self.tag(.character);
                     try self.int(u32, v.toChar());
                 } else if (v.isSymbol()) {
+                    if (try self.ev.setfFunctionBase(v)) |base| {
+                        try self.tag(.setf_function_name);
+                        try self.int(u32, self.indexOf(base));
+                        return;
+                    }
                     const sym = symbol_mod.symbol(v);
                     try self.tag(.symbol);
                     try self.int(u32, if (sym.home) |pkg| self.names.get(pkg.name).? else NONE);
@@ -594,6 +604,12 @@ fn readObjects(ev: *Evaluator, r: *Reader, codes: []const PendingCode, held: any
                 const package_name = try heap.stringUtf8Alloc(scratch, try objectAt(held.items()[base..], package_index));
                 const pkg = ev.interner.registry.find(package_name) orelse return Error.NoSuchPackage;
                 break :blk try ev.interner.internIn(pkg, text);
+            },
+            .setf_function_name => blk: {
+                const base_symbol = try objectAt(held.items()[base..], try r.int(u32));
+                if (!base_symbol.isSymbol()) return Error.FileError;
+                const name = try ev.heap.list(&.{ try ev.interner.intern("SETF"), base_symbol });
+                break :blk try ev.functionNameSymbol(name);
             },
             .cons => blk: {
                 const refs = try scratch.alloc(u32, 2);

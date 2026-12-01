@@ -12,6 +12,18 @@
         (not (funcall test-not item value))
         (funcall (or test #'eql) item value))))
 
+(defun %check-list (object)
+  (unless (listp object)
+    (error 'type-error :datum object :expected-type 'list)))
+
+(defun %check-count (object)
+  (unless (typep object 'unsigned-byte)
+    (error 'type-error :datum object :expected-type 'unsigned-byte)))
+
+(defun %check-alist-entry (entry)
+  (unless (listp entry)
+    (error 'type-error :datum entry :expected-type 'list)))
+
 (defun rest (list) (cdr list))
 
 (defun copy-list (list)
@@ -51,29 +63,37 @@
     (when (endp (cdr fast)) (return (1+ count)))
     (when (and (eq slow fast) (> count 0)) (return nil))))
 
-(defun last (list &optional (n 1))
+(defun %cons-count (list)
   (let ((length 0))
     (do ((walk list (cdr walk)))
-        ((atom walk))
-      (setq length (1+ length)))
+        ((atom walk) length)
+      (setq length (1+ length)))))
+
+(defun last (list &optional (n 1))
+  (%check-list list)
+  (%check-count n)
+  (let ((length (%cons-count list)))
     (nthcdr (if (< n length) (- length n) 0) list)))
 
 (defun butlast (list &optional (n 1))
-  (let ((length 0))
-    (do ((walk list (cdr walk)))
-        ((atom walk))
-      (setq length (1+ length)))
-    (if (<= length n)
-        nil
-        (subseq list 0 (- length n)))))
+  (%check-list list)
+  (%check-count n)
+  (let ((result nil))
+    (do ((walk list (cdr walk))
+         (remaining (- (%cons-count list) n) (1- remaining)))
+        ((<= remaining 0) (nreverse result))
+      (setq result (cons (car walk) result)))))
 
 (defun nbutlast (list &optional (n 1))
-  (let ((kept (butlast list n)))
-    (if (null kept)
+  (%check-list list)
+  (%check-count n)
+  (let ((kept (- (%cons-count list) n)))
+    (if (<= kept 0)
         nil
-        (progn (rplacd (nthcdr (1- (length kept)) list) nil) list))))
+        (progn (rplacd (nthcdr (1- kept) list) nil) list))))
 
 (defun make-list (size &key initial-element)
+  (%check-count size)
   (let ((result nil))
     (dotimes (index size result)
       (setq result (cons initial-element result)))))
@@ -96,12 +116,13 @@
   (revappend list tail))
 
 (defun ldiff (list sublist)
+  (%check-list list)
   (let ((result nil))
     (do ((walk list (cdr walk)))
         ((or (atom walk) (eql walk sublist))
-         (if (and (atom walk) (not (null walk)) (not (eql walk sublist)))
-             (nreverse (cons walk result))
-             (nreverse result)))
+         (if (eql walk sublist)
+             (nreverse result)
+             (nreconc result walk)))
       (setq result (cons (car walk) result)))))
 
 (defun tailp (object list)
@@ -149,14 +170,19 @@ one, and with the entry added at the front where it does not."
         (t (cons (car plist)
                  (cons (cadr plist) (%remf-plist (cddr plist) indicator))))))
 
-(defmacro remf (place indicator)
-  (let ((key (gensym "KEY"))
-        (old (gensym "OLD")))
-    `(let* ((,key ,indicator)
-            (,old ,place))
-       (if (eq (getf ,old ,key %remf-missing) %remf-missing)
-           nil
-           (progn (setf ,place (%remf-plist ,old ,key)) t)))))
+(defmacro remf (place indicator &environment environment)
+  (multiple-value-bind (temps vals stores store-form access-form)
+      (get-setf-expansion place environment)
+    (let ((key (gensym "KEY"))
+          (old (gensym "OLD")))
+      `(let* (,@(mapcar #'list temps vals)
+              (,key ,indicator)
+              (,old ,access-form))
+         (if (eq (getf ,old ,key %remf-missing) %remf-missing)
+             nil
+             (let ((,(car stores) (%remf-plist ,old ,key)))
+               ,store-form
+               t))))))
 
 (defvar %remf-missing (list :missing))
 
@@ -177,38 +203,60 @@ one, and with the entry added at the front where it does not."
 (defun member-if-not (predicate list &key key)
   (member-if (lambda (element) (not (funcall predicate element))) list :key key))
 
+(defun %find-entry (alist accessor predicate)
+  (do ((walk alist (cdr walk)))
+      ((endp walk) nil)
+    (let ((entry (car walk)))
+      (%check-alist-entry entry)
+      (when (and entry (funcall predicate (funcall accessor entry)))
+        (return entry)))))
+
 (defun assoc-if (predicate alist &key key)
-  (dolist (entry alist nil)
-    (when (and (consp entry) (funcall predicate (%key-of key (car entry))))
-      (return entry))))
+  (%find-entry alist #'car (lambda (value) (funcall predicate (%key-of key value)))))
 
 (defun assoc-if-not (predicate alist &key key)
   (assoc-if (lambda (element) (not (funcall predicate element))) alist :key key))
 
 (defun rassoc (item alist &key test test-not key)
-  (dolist (entry alist nil)
-    (when (and (consp entry) (%test-satisfied item (cdr entry) test test-not key))
-      (return entry))))
+  (%find-entry alist #'cdr (lambda (value) (%test-satisfied item value test test-not key))))
 
 (defun rassoc-if (predicate alist &key key)
-  (dolist (entry alist nil)
-    (when (and (consp entry) (funcall predicate (%key-of key (cdr entry))))
-      (return entry))))
+  (%find-entry alist #'cdr (lambda (value) (funcall predicate (%key-of key value)))))
 
 (defun rassoc-if-not (predicate alist &key key)
   (rassoc-if (lambda (element) (not (funcall predicate element))) alist :key key))
 
 (defun adjoin (item list &key test test-not key)
-  (if (%member-under item list test test-not key)
-      list
-      (cons item list)))
+  (%check-list list)
+  (let ((probe (%key-of key item)))
+    (if (cond (test (member probe list :test test :key key))
+              (test-not (member probe list :test-not test-not :key key))
+              (t (member probe list :key key)))
+        list
+        (cons item list))))
 
 (defun %member-under (item list test test-not key)
   (dolist (element list nil)
     (when (%test-satisfied (%key-of key item) element test test-not key)
       (return t))))
 
+(defun %member-from-second (element list test test-not key)
+  "Whether ELEMENT of the second list matches an element of LIST, the
+first, with the test given its arguments in the order of the lists."
+  (let ((element-key (%key-of key element)))
+    (dolist (first-element list nil)
+      (let ((first-key (%key-of key first-element)))
+        (when (if test-not
+                  (not (funcall test-not first-key element-key))
+                  (funcall (or test #'eql) first-key element-key))
+          (return t))))))
+
+(defun %check-lists (list1 list2)
+  (%check-list list1)
+  (%check-list list2))
+
 (defun union (list1 list2 &key test test-not key)
+  (%check-lists list1 list2)
   (let ((result list2))
     (dolist (element list1 result)
       (unless (%member-under element list2 test test-not key)
@@ -218,6 +266,7 @@ one, and with the entry added at the front where it does not."
   (union list1 list2 :test test :test-not test-not :key key))
 
 (defun intersection (list1 list2 &key test test-not key)
+  (%check-lists list1 list2)
   (let ((result nil))
     (dolist (element list1 result)
       (when (%member-under element list2 test test-not key)
@@ -227,6 +276,7 @@ one, and with the entry added at the front where it does not."
   (intersection list1 list2 :test test :test-not test-not :key key))
 
 (defun set-difference (list1 list2 &key test test-not key)
+  (%check-lists list1 list2)
   (let ((result nil))
     (dolist (element list1 result)
       (unless (%member-under element list2 test test-not key)
@@ -236,13 +286,20 @@ one, and with the entry added at the front where it does not."
   (set-difference list1 list2 :test test :test-not test-not :key key))
 
 (defun set-exclusive-or (list1 list2 &key test test-not key)
-  (append (set-difference list1 list2 :test test :test-not test-not :key key)
-          (set-difference list2 list1 :test test :test-not test-not :key key)))
+  (%check-lists list1 list2)
+  (let ((result nil))
+    (dolist (element list1)
+      (unless (%member-under element list2 test test-not key)
+        (setq result (cons element result))))
+    (dolist (element list2 result)
+      (unless (%member-from-second element list1 test test-not key)
+        (setq result (cons element result))))))
 
 (defun nset-exclusive-or (list1 list2 &key test test-not key)
   (set-exclusive-or list1 list2 :test test :test-not test-not :key key))
 
 (defun subsetp (list1 list2 &key test test-not key)
+  (%check-lists list1 list2)
   (dolist (element list1 t)
     (unless (%member-under element list2 test test-not key)
       (return nil))))
@@ -268,7 +325,7 @@ one, and with the entry added at the front where it does not."
 
 (defun %some-atom (lists)
   (dolist (list lists nil)
-    (when (atom list) (return t))))
+    (when (endp list) (return t))))
 
 (defun tree-equal (tree1 tree2 &key test test-not)
   (if (or (consp tree1) (consp tree2))
@@ -276,7 +333,7 @@ one, and with the entry added at the front where it does not."
            (consp tree2)
            (tree-equal (car tree1) (car tree2) :test test :test-not test-not)
            (tree-equal (cdr tree1) (cdr tree2) :test test :test-not test-not))
-      (%test-satisfied tree1 tree2 test test-not nil)))
+      (if (%test-satisfied tree1 tree2 test test-not nil) t nil)))
 
 (defun subst (new old tree &key test test-not key)
   (cond ((%test-satisfied old tree test test-not key) new)
@@ -313,8 +370,8 @@ one, and with the entry added at the front where it does not."
   (dolist (entry alist nil)
     (when (and (consp entry)
                (if test-not
-                   (not (funcall test-not (car entry) value))
-                   (funcall (or test #'eql) (car entry) value)))
+                   (not (funcall test-not value (car entry)))
+                   (funcall (or test #'eql) value (car entry))))
       (return entry))))
 
 (defun sublis (alist tree &key test test-not key)

@@ -206,12 +206,12 @@ test "do and do* corpus" {
 
 test "list and plist corpus" {
     const checked = try runCorpus("list", @embedFile("lisp/list-corpus.lisp"));
-    try testing.expectEqual(@as(u32, 82), checked);
+    try testing.expectEqual(@as(u32, 104), checked);
 }
 
 test "sequence corpus" {
     const checked = try runCorpus("sequence", @embedFile("lisp/sequence-corpus.lisp"));
-    try testing.expectEqual(@as(u32, 36), checked);
+    try testing.expectEqual(@as(u32, 55), checked);
 }
 
 test "handler-case corpus" {

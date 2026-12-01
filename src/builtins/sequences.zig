@@ -11,6 +11,7 @@ const symbol_mod = @import("../runtime/symbol.zig");
 const equality = @import("../runtime/equality.zig");
 const eval_mod = @import("../eval/eval.zig");
 const function = @import("../eval/function.zig");
+const arrays = @import("arrays.zig");
 
 const Value = value.Value;
 const Evaluator = eval_mod.Evaluator;
@@ -25,9 +26,8 @@ pub fn registerSequences(ev: *Evaluator) !void {
     _ = try ev.defineNative("COPY-SEQ", &copySeqFn);
     _ = try ev.defineNative("SUBSEQ", &subseqFn);
     _ = try ev.defineNative("REVERSE", &reverseFn);
-    _ = try ev.defineNative("NREVERSE", &reverseFn);
+    _ = try ev.defineNative("NREVERSE", &nreverseFn);
     _ = try ev.defineNative("MAP", &mapFn);
-    _ = try ev.defineNative("MAP-INTO", &mapIntoFn);
     _ = try ev.defineNative("REDUCE", &reduceFn);
     _ = try ev.defineNative("COUNT", &countFn);
     _ = try ev.defineNative("COUNT-IF", &countIfFn);
@@ -45,7 +45,7 @@ pub fn registerSequences(ev: *Evaluator) !void {
     _ = try ev.defineNative("REMOVE-IF-NOT", &removeIfNotFn);
     _ = try ev.defineNative("DELETE-IF-NOT", &removeIfNotFn);
     _ = try ev.defineNative("SUBSTITUTE", &substituteFn);
-    _ = try ev.defineNative("NSUBSTITUTE", &substituteFn);
+    _ = try ev.defineNative("NSUBSTITUTE", &nsubstituteFn);
     _ = try ev.defineNative("SORT", &sortFn);
     _ = try ev.defineNative("STABLE-SORT", &sortFn);
     _ = try ev.defineNative("MERGE", &mergeFn);
@@ -57,23 +57,23 @@ pub fn registerSequences(ev: *Evaluator) !void {
 
 const Kind = enum { list, vector, string };
 
-fn kindOf(v: Value) Error!Kind {
+fn kindOf(ev: *Evaluator, v: Value) Error!Kind {
     if (v.equalsRaw(value.NIL) or v.isCons()) return .list;
     if (heap.isString(v)) return .string;
-    if (v.tag() == .heap and heap.heapType(v) == .vector) return .vector;
-    return Error.TypeError;
+    if (v.tag() == .heap and heap.heapType(v) == .vector and heap.asArray(v).rank == 1) return .vector;
+    return ev.typeMismatch(v, "SEQUENCE");
 }
 
 /// Append every element of `seq` to `out`. A string's elements come back
 /// as characters, matching what `elt` yields.
 fn collectElements(ev: *Evaluator, seq: Value, out: *std.ArrayList(Value)) Error!void {
-    switch (try kindOf(seq)) {
+    switch (try kindOf(ev, seq)) {
         .list => {
             var rest = seq;
             while (rest.isCons()) : (rest = heap.cdr(rest)) {
                 try out.append(ev.allocator, heap.car(rest));
             }
-            if (!rest.equalsRaw(value.NIL)) return Error.TypeError;
+            if (!rest.equalsRaw(value.NIL)) return ev.typeMismatch(rest, "LIST");
         },
         .string => for (heap.asString(seq).constSlice()) |c| {
             try out.append(ev.allocator, Value.fromChar(@intCast(c)));
@@ -87,7 +87,7 @@ fn collectElements(ev: *Evaluator, seq: Value, out: *std.ArrayList(Value)) Error
 /// A sequence of `elements` like `source`: a bit vector or a byte vector
 /// for one, and of `source`'s kind otherwise.
 fn buildLike(ev: *Evaluator, source: Value, elements: []const Value) Error!Value {
-    return buildTyped(ev, try kindOf(source), elementTypeOf(source), elements);
+    return buildTyped(ev, try kindOf(ev, source), elementTypeOf(source), elements);
 }
 
 fn elementTypeOf(v: Value) heap.ElementType {
@@ -123,45 +123,60 @@ fn stringOf(ev: *Evaluator, elements: []const Value) Error!Value {
     const result = try ev.heap.allocStringUninitialized(elements.len);
     const chars = heap.asString(result).slice();
     for (elements, chars) |element, *c| {
-        if (element.tag() != .char) return Error.TypeError;
+        if (element.tag() != .char) return ev.typeMismatch(element, "CHARACTER");
         c.* = element.toChar();
     }
     return result;
 }
 
-// --- concatenate ---
+// --- result types ---
 
-fn resultKindOf(spec: Value) Error!Kind {
-    if (spec.equalsRaw(value.NIL)) return .list;
-    if (!spec.isSymbol()) return Error.TypeError;
+/// How a sequence of the result type `spec` is built when the type is one
+/// of the common names, or null when `%sequence-of-type` has to work it
+/// out.
+fn commonResultType(spec: Value) ?struct { kind: Kind, element_type: heap.ElementType } {
+    if (!spec.isSymbol() or symbol_mod.symbol(spec).home == null) return null;
     const n = symbol_mod.symbol(spec).name;
-    if (std.mem.eql(u8, n, "LIST") or std.mem.eql(u8, n, "NULL")) return .list;
-    if (std.mem.eql(u8, n, "VECTOR") or std.mem.eql(u8, n, "SIMPLE-VECTOR") or
-        std.mem.eql(u8, n, "ARRAY") or std.mem.eql(u8, n, "SIMPLE-ARRAY")) return .vector;
-    if (std.mem.eql(u8, n, "STRING") or std.mem.eql(u8, n, "SIMPLE-STRING") or
-        std.mem.eql(u8, n, "BASE-STRING") or std.mem.eql(u8, n, "SIMPLE-BASE-STRING")) return .string;
-    if (isBitVectorName(spec)) return .vector;
-    return Error.TypeError;
+    const names = [_]struct { []const u8, Kind, heap.ElementType }{
+        .{ "LIST", .list, .t },
+        .{ "VECTOR", .vector, .t },
+        .{ "SIMPLE-VECTOR", .vector, .t },
+        .{ "STRING", .string, .character },
+        .{ "SIMPLE-STRING", .string, .character },
+        .{ "BASE-STRING", .string, .character },
+        .{ "SIMPLE-BASE-STRING", .string, .character },
+        .{ "BIT-VECTOR", .vector, .bit },
+        .{ "SIMPLE-BIT-VECTOR", .vector, .bit },
+    };
+    if (!std.mem.eql(u8, symbol_mod.symbol(spec).home.?.name, "COMMON-LISP")) return null;
+    for (names) |entry| {
+        if (std.mem.eql(u8, n, entry[0])) return .{ .kind = entry[1], .element_type = entry[2] };
+    }
+    return null;
+}
+
+/// A sequence of the result type `spec` holding `elements`.
+fn resultOfType(ev: *Evaluator, spec: Value, elements: []const Value) Error!Value {
+    if (commonResultType(spec)) |common| return buildTyped(ev, common.kind, common.element_type, elements);
+    var held = ev.heap.protect();
+    defer held.close();
+    try held.push(spec);
+    try held.push(try listOf(ev, elements));
+    const name = try ev.interner.intern("%SEQUENCE-OF-TYPE");
+    const make = ev.env.lookupFunction(name) orelse return ev.unbound(name, Error.UnboundFunction);
+    return ev.callFunction(make, held.items());
 }
 
 fn concatenateFn(p: *anyopaque, args: []const Value) Error!Value {
     const ev = evaluator(p);
     if (args.len < 1) return Error.WrongArgCount;
-    const kind = try resultKindOf(args[0]);
 
     var elements: std.ArrayList(Value) = .empty;
     defer elements.deinit(ev.allocator);
     for (args[1..]) |seq| {
         try collectElements(ev, seq, &elements);
     }
-    if (isBitVectorName(args[0])) return buildTyped(ev, .vector, .bit, elements.items);
-    return build(ev, kind, elements.items);
-}
-
-fn isBitVectorName(spec: Value) bool {
-    if (!spec.isSymbol()) return false;
-    const n = symbol_mod.symbol(spec).name;
-    return std.mem.eql(u8, n, "BIT-VECTOR") or std.mem.eql(u8, n, "SIMPLE-BIT-VECTOR");
+    return resultOfType(ev, args[0], elements.items);
 }
 
 // --- copying and slicing ---
@@ -201,7 +216,6 @@ fn subseqFn(p: *anyopaque, args: []const Value) Error!Value {
     return buildLike(ev, args[0], elements.items[start..end]);
 }
 
-/// `reverse` copies and `nreverse` is free to destroy, so both land here.
 fn reverseFn(p: *anyopaque, args: []const Value) Error!Value {
     const ev = evaluator(p);
     if (args.len != 1) return Error.WrongArgCount;
@@ -210,6 +224,26 @@ fn reverseFn(p: *anyopaque, args: []const Value) Error!Value {
     try collectElements(ev, args[0], &elements);
     std.mem.reverse(Value, elements.items);
     return buildLike(ev, args[0], elements.items);
+}
+
+/// `nreverse` reverses a vector or a string where it is, and gives a list
+/// back as a fresh one.
+fn nreverseFn(p: *anyopaque, args: []const Value) Error!Value {
+    const ev = evaluator(p);
+    if (args.len != 1) return Error.WrongArgCount;
+    var elements: std.ArrayList(Value) = .empty;
+    defer elements.deinit(ev.allocator);
+    try collectElements(ev, args[0], &elements);
+    std.mem.reverse(Value, elements.items);
+    return replaceContents(ev, args[0], elements.items);
+}
+
+/// `elements` stored over the elements of `seq`, which keeps its identity
+/// when it is a vector or a string. A list is built afresh.
+fn replaceContents(ev: *Evaluator, seq: Value, elements: []const Value) Error!Value {
+    if (try kindOf(ev, seq) == .list) return listOf(ev, elements);
+    for (elements, 0..) |element, index| try arrays.storeAt(ev.heap, seq, index, element);
+    return seq;
 }
 
 // --- keyword options ---
@@ -263,18 +297,32 @@ const Options = struct {
     start2: usize = 0,
     end2: ?usize = null,
 
+    /// The leftmost occurrence of a repeated keyword is the one used, and
+    /// `:allow-other-keys` with a true value lets unknown keywords through.
     fn parse(ev: *Evaluator, args: []const Value, allowed: OptionSet) Error!Options {
-        if (args.len % 2 != 0) return Error.WrongArgCount;
-        var options = Options{};
+        if (args.len % 2 != 0) return Error.ProgramError;
+        const allow_kw = try ev.interner.internKeyword("ALLOW-OTHER-KEYS");
+        var allow_other_keys = false;
         var i: usize = 0;
+        while (i < args.len) : (i += 2) {
+            if (args[i].equalsRaw(allow_kw)) {
+                allow_other_keys = truthy(args[i + 1]);
+                break;
+            }
+        }
+        var options = Options{};
+        var seen: OptionSet = .{};
+        i = 0;
         outer: while (i < args.len) : (i += 2) {
             const given = args[i + 1];
             for (std.enums.values(OptionKey)) |option| {
                 if (!allowed.contains(option)) continue;
                 if (!args[i].equalsRaw(try ev.interner.internKeyword(keywordName(option)))) continue;
-                try options.set(ev, option, given);
+                if (!seen.contains(option)) try options.set(ev, option, given);
+                seen.insert(option);
                 continue :outer;
             }
+            if (args[i].equalsRaw(allow_kw) or allow_other_keys) continue;
             return Error.ProgramError;
         }
         if (options.test_fn != null and options.test_not != null) return Error.ProgramError;
@@ -367,7 +415,8 @@ const Elements = struct {
     element_type: heap.ElementType = .t,
 
     fn of(ev: *Evaluator, seq: Value) Error!Elements {
-        var self = Elements{ .kind = try kindOf(seq), .element_type = elementTypeOf(seq) };
+        var self = Elements{ .kind = try kindOf(ev, seq), .element_type = elementTypeOf(seq) };
+        errdefer self.deinit(ev);
         try collectElements(ev, seq, &self.items);
         return self;
     }
@@ -382,15 +431,13 @@ const Elements = struct {
 fn mapFn(p: *anyopaque, args: []const Value) Error!Value {
     const ev = evaluator(p);
     if (args.len < 2) return Error.WrongArgCount;
-    const want_result = !args[0].equalsRaw(value.NIL);
-    const kind = if (want_result) try resultKindOf(args[0]) else Kind.list;
     const fn_v = try callable(ev, args[1]);
 
     var produced: std.ArrayList(Value) = .empty;
     defer produced.deinit(ev.allocator);
     try mapOver(ev, fn_v, args[2..], &produced);
-    if (!want_result) return value.NIL;
-    return build(ev, kind, produced.items);
+    if (args[0].equalsRaw(value.NIL)) return value.NIL;
+    return resultOfType(ev, args[0], produced.items);
 }
 
 /// Call `fn_v` on corresponding elements of every sequence, stopping at the
@@ -425,46 +472,6 @@ fn mapOver(
         }
         try produced.append(ev.allocator, try ev.callFunction(fn_v, call_args.items));
     }
-}
-
-/// `map-into` writes into an existing sequence and returns it, filling at
-/// most as many elements as that sequence already has.
-fn mapIntoFn(p: *anyopaque, args: []const Value) Error!Value {
-    const ev = evaluator(p);
-    if (args.len < 2) return Error.WrongArgCount;
-    const target = args[0];
-    const fn_v = try callable(ev, args[1]);
-
-    var produced: std.ArrayList(Value) = .empty;
-    defer produced.deinit(ev.allocator);
-    try mapOver(ev, fn_v, args[2..], &produced);
-
-    switch (try kindOf(target)) {
-        .list => {
-            var rest = target;
-            var i: usize = 0;
-            while (rest.isCons() and i < produced.items.len) : (i += 1) {
-                heap.setCar(ev.heap, rest, produced.items[i]);
-                rest = heap.cdr(rest);
-            }
-        },
-        .vector => {
-            for (0..heap.arrayActive(target).len) |i| {
-                if (i >= produced.items.len) break;
-                heap.setSlot(ev.heap, target, i, produced.items[i]);
-            }
-        },
-        .string => {
-            const chars = heap.asString(target).slice();
-            for (chars, 0..) |*c, i| {
-                if (i >= produced.items.len) break;
-                const element = produced.items[i];
-                if (element.tag() != .char) return Error.TypeError;
-                c.* = element.toChar();
-            }
-        },
-    }
-    return target;
 }
 
 // --- reduce ---
@@ -568,9 +575,11 @@ fn search(ev: *Evaluator, args: []const Value, spec: SearchSpec) Error!Value {
     if (spec.want) |want| return scan(ev, elements.items.items, options, matcher, want);
 
     const region = try options.region(elements.items.items.len);
+    const counted = elements.items.items[region.start..region.end];
     var total: i64 = 0;
-    for (elements.items.items[region.start..region.end]) |element| {
-        if (try matcher.matches(ev, options, element)) total += 1;
+    for (0..counted.len) |step| {
+        const index = if (options.from_end) counted.len - 1 - step else step;
+        if (try matcher.matches(ev, options, counted[index])) total += 1;
     }
     return Value.fromFixnum(total);
 }
@@ -715,15 +724,13 @@ fn removeIfNotFn(p: *anyopaque, args: []const Value) Error!Value {
     });
 }
 
-/// `substitute` and `nsubstitute` replace every marked element; the
-/// destructive one is free to return a fresh sequence.
-fn substituteFn(p: *anyopaque, args: []const Value) Error!Value {
-    const ev = evaluator(p);
+/// The elements of `args[2]` with the ones `substitute` replaces replaced.
+fn substituted(ev: *Evaluator, args: []const Value) Error!Elements {
     if (args.len < 3) return Error.WrongArgCount;
     const options = try Options.parse(ev, args[3..], REMOVE_ITEM_OPTIONS);
 
     var elements = try Elements.of(ev, args[2]);
-    defer elements.deinit(ev);
+    errdefer elements.deinit(ev);
     const marks = try ev.allocator.alloc(bool, elements.items.items.len);
     defer ev.allocator.free(marks);
     @memset(marks, false);
@@ -732,7 +739,27 @@ fn substituteFn(p: *anyopaque, args: []const Value) Error!Value {
     for (elements.items.items, marks) |*element, marked| {
         if (marked) element.* = args[0];
     }
+    return elements;
+}
+
+fn substituteFn(p: *anyopaque, args: []const Value) Error!Value {
+    const ev = evaluator(p);
+    var elements = try substituted(ev, args);
+    defer elements.deinit(ev);
     return buildTyped(ev, elements.kind, elements.element_type, elements.items.items);
+}
+
+fn nsubstituteFn(p: *anyopaque, args: []const Value) Error!Value {
+    const ev = evaluator(p);
+    var elements = try substituted(ev, args);
+    defer elements.deinit(ev);
+    if (elements.kind != .list) return replaceContents(ev, args[2], elements.items.items);
+    var rest = args[2];
+    for (elements.items.items) |element| {
+        heap.setCar(ev.heap, rest, element);
+        rest = heap.cdr(rest);
+    }
+    return args[2];
 }
 
 // --- sorting ---
@@ -806,13 +833,12 @@ fn sortFn(p: *anyopaque, args: []const Value) Error!Value {
     const scratch = try ev.allocator.alloc(Value, elements.items.items.len);
     defer ev.allocator.free(scratch);
     try mergeSort(ev, options, pred, elements.items.items, scratch);
-    return buildTyped(ev, elements.kind, elements.element_type, elements.items.items);
+    return replaceContents(ev, args[0], elements.items.items);
 }
 
 fn mergeFn(p: *anyopaque, args: []const Value) Error!Value {
     const ev = evaluator(p);
     if (args.len < 4) return Error.WrongArgCount;
-    const kind = try resultKindOf(args[0]);
     const pred = try callable(ev, args[3]);
     const options = try Options.parse(ev, args[4..], SORT_OPTIONS);
 
@@ -825,7 +851,7 @@ fn mergeFn(p: *anyopaque, args: []const Value) Error!Value {
     const out = try ev.allocator.alloc(Value, total);
     defer ev.allocator.free(out);
     try mergeRuns(ev, options, pred, left.items.items, right.items.items, out);
-    return build(ev, kind, out);
+    return resultOfType(ev, args[0], out);
 }
 
 // --- mismatch and search ---

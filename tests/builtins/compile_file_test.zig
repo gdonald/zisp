@@ -486,6 +486,23 @@ test "a binary fasl gives back what its source defines" {
     try testing.expect((try fx.evalStr(cross_checks)).equalsRaw(value.T));
 }
 
+test "a compiled call to a setf function reaches the function after loading" {
+    const fx = try newFx();
+    defer fx.deinit(testing.allocator);
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try writeTemp(&tmp, "setf-call.lisp",
+        \\(defun store-first (list new) (setf (first-cell list) new) list)
+    );
+    defer testing.allocator.free(path);
+    _ = try fx.evalStr("(defun first-cell (list) (car list))");
+    _ = try fx.evalStr("(defun (setf first-cell) (new list) (rplaca list new) new)");
+    const form = try std.fmt.allocPrint(testing.allocator, "(load (compile-file \"{s}\"))", .{path});
+    defer testing.allocator.free(form);
+    _ = try fx.evalStr(form);
+    try testing.expect((try fx.evalStr("(equal (store-first (list 1 2) 9) '(9 2))")).equalsRaw(value.T));
+}
+
 test "the same source compiles to the bytes the aarch64 and x86_64 fixtures hold" {
     const fx = try newFx();
     defer fx.deinit(testing.allocator);
