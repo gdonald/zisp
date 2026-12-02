@@ -77,33 +77,27 @@ pub fn registerArrays(ev: *Evaluator) !void {
 
 // --- element types ---
 
-fn elementTypeOf(spec: Value) Error!ElementType {
-    if (spec.equalsRaw(value.T)) return .t;
-    if (spec.isSymbol()) {
-        const n = symbol_mod.symbol(spec).name;
+/// The element type an array made for `spec` holds: what
+/// `upgraded-array-element-type` makes of it, once that is defined.
+pub fn elementTypeOf(ev: *Evaluator, spec: Value) Error!ElementType {
+    const upgrade = ev.env.lookupFunction(try ev.interner.intern("UPGRADED-ARRAY-ELEMENT-TYPE"));
+    const upgraded = if (upgrade) |f| try ev.callFunction(f, &.{spec}) else spec;
+    if (upgraded.isSymbol()) {
+        const n = symbol_mod.symbol(upgraded).name;
         if (std.mem.eql(u8, n, "BIT")) return .bit;
-        if (std.mem.eql(u8, n, "CHARACTER") or std.mem.eql(u8, n, "BASE-CHAR") or
-            std.mem.eql(u8, n, "STANDARD-CHAR")) return .character;
+        if (std.mem.eql(u8, n, "CHARACTER")) return .character;
+        if (std.mem.eql(u8, n, "BASE-CHAR")) return .base_char;
         return .t;
     }
-    // `(unsigned-byte 8)` is the only compound element type recognized.
-    if (spec.isCons() and heap.car(spec).isSymbol()) {
-        const head = symbol_mod.symbol(heap.car(spec)).name;
-        const rest = heap.cdr(spec);
-        if (std.mem.eql(u8, head, "UNSIGNED-BYTE") and rest.isCons()) {
-            const bits = heap.car(rest);
-            if (bits.isFixnum() and bits.toFixnum() == 8) return .unsigned_byte_8;
-            if (bits.isFixnum() and bits.toFixnum() == 1) return .bit;
-        }
-        return .t;
-    }
-    return .t;
+    // The one compound type an element type upgrades to.
+    return if (upgraded.isCons()) .unsigned_byte_8 else .t;
 }
 
 fn elementTypeName(ev: *Evaluator, element_type: ElementType) Error!Value {
     return switch (element_type) {
         .t => value.T,
         .character => ev.interner.intern("CHARACTER"),
+        .base_char => ev.interner.intern("BASE-CHAR"),
         .bit => ev.interner.intern("BIT"),
         .unsigned_byte_8 => ev.heap.list(
             &.{ try ev.interner.intern("UNSIGNED-BYTE"), Value.fromFixnum(8) },
@@ -116,6 +110,7 @@ fn checkElement(element_type: ElementType, element: Value) Error!void {
     switch (element_type) {
         .t => {},
         .character => if (element.tag() != .char) return Error.TypeError,
+        .base_char => if (!isBaseChar(element)) return Error.TypeError,
         .bit => {
             if (!element.isFixnum()) return Error.TypeError;
             if (element.toFixnum() != 0 and element.toFixnum() != 1) return Error.TypeError;
@@ -127,10 +122,20 @@ fn checkElement(element_type: ElementType, element: Value) Error!void {
     }
 }
 
+fn isBaseChar(element: Value) bool {
+    return element.tag() == .char and element.toChar() <= 0xFF;
+}
+
+/// Whether the string `v` can hold `element`.
+pub fn stringAccepts(v: Value, element: Value) bool {
+    if (heap.asString(v).base) return isBaseChar(element);
+    return element.tag() == .char;
+}
+
 fn defaultElement(element_type: ElementType) Value {
     return switch (element_type) {
         .t => value.NIL,
-        .character => Value.fromChar(' '),
+        .character, .base_char => Value.fromChar(' '),
         .bit, .unsigned_byte_8 => Value.fromFixnum(0),
     };
 }
@@ -165,31 +170,52 @@ const MakeArrayOptions = struct {
     fill_pointer: ?Value = null,
     displaced_to: ?Value = null,
     displaced_index_offset: usize = 0,
+    allow_other_keys: bool = false,
 };
+
+const make_array_keys = [_][]const u8{
+    "ELEMENT-TYPE",  "INITIAL-ELEMENT", "INITIAL-CONTENTS",       "ADJUSTABLE",
+    "FILL-POINTER",  "DISPLACED-TO",    "DISPLACED-INDEX-OFFSET", "ALLOW-OTHER-KEYS",
+};
+
+/// Which of `make_array_keys` names `key`, or null for any other key.
+fn makeArrayKey(ev: *Evaluator, key: Value) Error!?usize {
+    for (make_array_keys, 0..) |name, i| {
+        if (try keywordIs(ev, key, name)) return i;
+    }
+    return null;
+}
 
 fn parseMakeArrayOptions(ev: *Evaluator, args: []const Value) Error!MakeArrayOptions {
     if (args.len % 2 != 0) return Error.WrongArgCount;
     var options = MakeArrayOptions{};
+    var seen: [make_array_keys.len]bool = @splat(false);
+    var unknown_key = false;
     var i: usize = 0;
     while (i < args.len) : (i += 2) {
         const given = args[i + 1];
-        if (try keywordIs(ev, args[i], "ELEMENT-TYPE")) {
-            options.element_type = try elementTypeOf(given);
-        } else if (try keywordIs(ev, args[i], "INITIAL-ELEMENT")) {
-            options.initial_element = given;
-        } else if (try keywordIs(ev, args[i], "INITIAL-CONTENTS")) {
-            options.initial_contents = given;
-        } else if (try keywordIs(ev, args[i], "ADJUSTABLE")) {
-            options.adjustable = !given.equalsRaw(value.NIL);
-        } else if (try keywordIs(ev, args[i], "FILL-POINTER")) {
-            options.fill_pointer = if (given.equalsRaw(value.NIL)) null else given;
-        } else if (try keywordIs(ev, args[i], "DISPLACED-TO")) {
-            options.displaced_to = if (given.equalsRaw(value.NIL)) null else given;
-        } else if (try keywordIs(ev, args[i], "DISPLACED-INDEX-OFFSET")) {
-            if (!given.isFixnum() or given.toFixnum() < 0) return Error.TypeError;
-            options.displaced_index_offset = @intCast(given.toFixnum());
-        } else return Error.ProgramError;
+        const key = try makeArrayKey(ev, args[i]) orelse {
+            unknown_key = true;
+            continue;
+        };
+        // The leftmost occurrence of a key is the one that counts.
+        if (seen[key]) continue;
+        seen[key] = true;
+        switch (key) {
+            0 => options.element_type = try elementTypeOf(ev, given),
+            1 => options.initial_element = given,
+            2 => options.initial_contents = given,
+            3 => options.adjustable = !given.equalsRaw(value.NIL),
+            4 => options.fill_pointer = if (given.equalsRaw(value.NIL)) null else given,
+            5 => options.displaced_to = if (given.equalsRaw(value.NIL)) null else given,
+            6 => {
+                if (!given.isFixnum() or given.toFixnum() < 0) return Error.TypeError;
+                options.displaced_index_offset = @intCast(given.toFixnum());
+            },
+            else => options.allow_other_keys = !given.equalsRaw(value.NIL),
+        }
     }
+    if (unknown_key and !options.allow_other_keys) return Error.ProgramError;
     if (options.initial_element != null and options.initial_contents != null) {
         return Error.ProgramError;
     }
@@ -217,10 +243,14 @@ fn makeArrayFn(p: *anyopaque, args: []const Value) Error!Value {
     if (options.fill_pointer != null and sizes.items.len != 1) return Error.TypeError;
     if (sizes.items.len > RANK_LIMIT) return Error.TypeError;
 
-    if (options.element_type == .character and sizes.items.len == 1) {
+    if (isCharacterType(options.element_type) and sizes.items.len == 1) {
         return makeCharacterVector(ev, sizes.items[0], options);
     }
     return makeGeneralArray(ev, sizes.items, options);
+}
+
+fn isCharacterType(element_type: ElementType) bool {
+    return element_type == .character or element_type == .base_char;
 }
 
 /// A one-dimensional array of characters is a string, so it gets the
@@ -232,10 +262,11 @@ fn makeCharacterVector(ev: *Evaluator, size: usize, options: MakeArrayOptions) E
     const result = try ev.heap.allocStringWithCapacity(size, size);
     const s = heap.asString(result);
     s.adjustable = options.adjustable;
+    s.base = options.element_type == .base_char;
     @memset(s.allocated(), ' ');
 
     if (options.initial_element) |element| {
-        if (element.tag() != .char) return Error.TypeError;
+        if (!stringAccepts(result, element)) return Error.TypeError;
         @memset(s.allocated(), element.toChar());
     }
     if (options.initial_contents) |contents| {
@@ -243,7 +274,7 @@ fn makeCharacterVector(ev: *Evaluator, size: usize, options: MakeArrayOptions) E
         defer elements.deinit(ev.allocator);
         try flattenContents(ev, contents, &.{size}, &elements);
         for (elements.items, s.allocated()) |element, *c| {
-            if (element.tag() != .char) return Error.TypeError;
+            if (!stringAccepts(result, element)) return Error.TypeError;
             c.* = element.toChar();
         }
     }
@@ -270,10 +301,11 @@ fn displacedString(
     const result = try ev.heap.allocStringWithCapacity(0, 0);
     ev.heap.storage.free(heap.asString(result).allocated());
     const s = heap.asString(result);
-    s.codes = source.codes + offset;
+    s.displaced_offset = offset;
     s.len = size;
     s.capacity = size;
     s.adjustable = options.adjustable;
+    s.base = options.element_type == .base_char;
     s.displaced_to = target;
     if (options.fill_pointer) |fp| {
         s.has_fill_pointer = true;
@@ -377,8 +409,8 @@ fn displace(ev: *Evaluator, array: Value, target: Value, offset: usize) Error!vo
 
 // --- element access ---
 
-fn expectArray(v: Value) Error!*heap.HeapArray {
-    if (!heap.isArray(v)) return Error.TypeError;
+fn expectArray(ev: *Evaluator, v: Value) Error!*heap.HeapArray {
+    if (!heap.isArray(v)) return ev.typeMismatch(v, "ARRAY");
     return heap.asArray(v);
 }
 
@@ -407,13 +439,13 @@ fn stringIndex(v: Value, subscripts: []const Value) Error!usize {
 }
 
 fn arefFn(p: *anyopaque, args: []const Value) Error!Value {
-    _ = p;
+    const ev = evaluator(p);
     if (args.len < 1) return Error.WrongArgCount;
     if (heap.isString(args[0])) {
         const code = heap.asString(args[0]).allocated()[try stringIndex(args[0], args[1..])];
         return Value.fromChar(@intCast(code));
     }
-    const a = try expectArray(args[0]);
+    const a = try expectArray(ev, args[0]);
     return heap.arrayElements(args[0])[try rowMajorIndex(a, args[1..])];
 }
 
@@ -423,12 +455,12 @@ fn setArefFn(p: *anyopaque, args: []const Value) Error!Value {
     const new_value = args[args.len - 1];
     const subscripts = args[1 .. args.len - 1];
     if (heap.isString(args[0])) {
-        if (new_value.tag() != .char) return Error.TypeError;
+        if (!stringAccepts(args[0], new_value)) return Error.TypeError;
         heap.asString(args[0]).allocated()[try stringIndex(args[0], subscripts)] =
             new_value.toChar();
         return new_value;
     }
-    const a = try expectArray(args[0]);
+    const a = try expectArray(ev, args[0]);
     try checkElement(a.element_type, new_value);
     heap.setSlot(ev.heap, args[0], try rowMajorIndex(a, subscripts), new_value);
     return new_value;
@@ -470,14 +502,14 @@ fn rowMajorOffset(v: Value, index_v: Value, limit: usize) Error!usize {
 }
 
 fn rowMajorArefFn(p: *anyopaque, args: []const Value) Error!Value {
-    _ = p;
+    const ev = evaluator(p);
     if (args.len != 2) return Error.WrongArgCount;
     if (heap.isString(args[0])) {
         const s = heap.asString(args[0]);
         const code = s.allocated()[try rowMajorOffset(args[0], args[1], @intCast(s.capacity))];
         return Value.fromChar(@intCast(code));
     }
-    const a = try expectArray(args[0]);
+    const a = try expectArray(ev, args[0]);
     return heap.arrayElements(args[0])[try rowMajorOffset(args[0], args[1], a.totalSize())];
 }
 
@@ -486,11 +518,11 @@ fn setRowMajorArefFn(p: *anyopaque, args: []const Value) Error!Value {
     if (args.len != 3) return Error.WrongArgCount;
     if (heap.isString(args[0])) {
         const s = heap.asString(args[0]);
-        if (args[2].tag() != .char) return Error.TypeError;
+        if (!stringAccepts(args[0], args[2])) return Error.TypeError;
         s.allocated()[try rowMajorOffset(args[0], args[1], @intCast(s.capacity))] = args[2].toChar();
         return args[2];
     }
-    const a = try expectArray(args[0]);
+    const a = try expectArray(ev, args[0]);
     try checkElement(a.element_type, args[2]);
     heap.setSlot(ev.heap, args[0], try rowMajorOffset(args[0], args[1], a.totalSize()), args[2]);
     return args[2];
@@ -516,16 +548,16 @@ fn arraypFn(p: *anyopaque, args: []const Value) Error!Value {
     return boolv(isAnyArray(try oneArg(args)));
 }
 
-fn rankOf(v: Value) Error!usize {
+fn rankOf(ev: *Evaluator, v: Value) Error!usize {
     if (heap.isString(v)) return 1;
-    return (try expectArray(v)).rank;
+    return (try expectArray(ev, v)).rank;
 }
 
 fn vectorpFn(p: *anyopaque, args: []const Value) Error!Value {
-    _ = p;
+    const ev = evaluator(p);
     const v = try oneArg(args);
     if (!isAnyArray(v)) return value.NIL;
-    return boolv((try rankOf(v)) == 1);
+    return boolv((try rankOf(ev, v)) == 1);
 }
 
 fn simpleVectorPFn(p: *anyopaque, args: []const Value) Error!Value {
@@ -546,8 +578,8 @@ fn bitVectorPFn(p: *anyopaque, args: []const Value) Error!Value {
 }
 
 fn arrayRankFn(p: *anyopaque, args: []const Value) Error!Value {
-    _ = p;
-    return Value.fromFixnum(@intCast(try rankOf(try oneArg(args))));
+    const ev = evaluator(p);
+    return Value.fromFixnum(@intCast(try rankOf(ev, try oneArg(args))));
 }
 
 fn arrayDimensionsFn(p: *anyopaque, args: []const Value) Error!Value {
@@ -556,14 +588,14 @@ fn arrayDimensionsFn(p: *anyopaque, args: []const Value) Error!Value {
     if (heap.isString(v)) {
         return ev.heap.allocCons(Value.fromFixnum(@intCast(heap.asString(v).capacity)), value.NIL);
     }
-    const a = try expectArray(v);
+    const a = try expectArray(ev, v);
     var builder = ev.heap.listBuilder();
     for (a.dimensions()) |size| try builder.append(Value.fromFixnum(@intCast(size)));
     return builder.finish();
 }
 
 fn arrayDimensionFn(p: *anyopaque, args: []const Value) Error!Value {
-    _ = p;
+    const ev = evaluator(p);
     if (args.len != 2) return Error.WrongArgCount;
     if (!args[1].isFixnum() or args[1].toFixnum() < 0) return Error.TypeError;
     const axis: usize = @intCast(args[1].toFixnum());
@@ -571,23 +603,23 @@ fn arrayDimensionFn(p: *anyopaque, args: []const Value) Error!Value {
         if (axis != 0) return Error.TypeError;
         return Value.fromFixnum(@intCast(heap.asString(args[0]).capacity));
     }
-    const a = try expectArray(args[0]);
+    const a = try expectArray(ev, args[0]);
     if (axis >= a.rank) return Error.TypeError;
     return Value.fromFixnum(@intCast(a.dimensions()[axis]));
 }
 
 fn arrayTotalSizeFn(p: *anyopaque, args: []const Value) Error!Value {
-    _ = p;
+    const ev = evaluator(p);
     const v = try oneArg(args);
     if (heap.isString(v)) return Value.fromFixnum(@intCast(heap.asString(v).capacity));
-    return Value.fromFixnum(@intCast((try expectArray(v)).totalSize()));
+    return Value.fromFixnum(@intCast((try expectArray(ev, v)).totalSize()));
 }
 
 fn arrayElementTypeFn(p: *anyopaque, args: []const Value) Error!Value {
     const ev = evaluator(p);
     const v = try oneArg(args);
-    if (heap.isString(v)) return ev.interner.intern("CHARACTER");
-    return elementTypeName(ev, (try expectArray(v)).element_type);
+    if (heap.isString(v)) return ev.interner.intern(if (heap.asString(v).base) "BASE-CHAR" else "CHARACTER");
+    return elementTypeName(ev, (try expectArray(ev, v)).element_type);
 }
 
 fn arrayDisplacementFn(p: *anyopaque, args: []const Value) Error!Value {
@@ -596,52 +628,65 @@ fn arrayDisplacementFn(p: *anyopaque, args: []const Value) Error!Value {
     if (heap.isString(v)) {
         const s = heap.asString(v);
         if (!s.isDisplaced()) return ev.setValues(&.{ value.NIL, Value.fromFixnum(0) });
-        const source = heap.asString(s.displaced_to);
-        const offset = (@intFromPtr(s.codes) - @intFromPtr(source.codes)) / @sizeOf(u32);
-        return ev.setValues(&.{ s.displaced_to, Value.fromFixnum(@intCast(offset)) });
+        return ev.setValues(&.{ s.displaced_to, Value.fromFixnum(@intCast(s.displaced_offset)) });
     }
-    const a = try expectArray(v);
+    const a = try expectArray(ev, v);
     return ev.setValues(&.{ a.displaced_to, Value.fromFixnum(@intCast(a.displaced_offset)) });
 }
 
 fn adjustableArrayPFn(p: *anyopaque, args: []const Value) Error!Value {
-    _ = p;
+    const ev = evaluator(p);
     const v = try oneArg(args);
     if (heap.isString(v)) return boolv(heap.asString(v).adjustable);
-    return boolv((try expectArray(v)).adjustable);
+    return boolv((try expectArray(ev, v)).adjustable);
 }
 
 fn hasFillPointerFn(p: *anyopaque, args: []const Value) Error!Value {
-    _ = p;
+    const ev = evaluator(p);
     const v = try oneArg(args);
     if (heap.isString(v)) return boolv(heap.asString(v).has_fill_pointer);
-    return boolv((try expectArray(v)).has_fill_pointer);
+    return boolv((try expectArray(ev, v)).has_fill_pointer);
+}
+
+/// The type error for `v` lacking a fill pointer.
+fn noFillPointer(ev: *Evaluator, v: Value) Error {
+    ev.error_expected = try ev.heap.list(&.{
+        try ev.interner.intern("AND"),
+        try ev.interner.intern("VECTOR"),
+        try ev.heap.list(&.{
+            try ev.interner.intern("SATISFIES"),
+            try ev.interner.intern("ARRAY-HAS-FILL-POINTER-P"),
+        }),
+    });
+    ev.error_datum = v;
+    return Error.TypeError;
 }
 
 fn fillPointerFn(p: *anyopaque, args: []const Value) Error!Value {
-    _ = p;
+    const ev = evaluator(p);
     const v = try oneArg(args);
     if (heap.isString(v)) {
         const s = heap.asString(v);
-        if (!s.has_fill_pointer) return Error.TypeError;
+        if (!s.has_fill_pointer) return noFillPointer(ev, v);
         return Value.fromFixnum(@intCast(s.len));
     }
-    const a = try expectArray(v);
-    if (!a.has_fill_pointer) return Error.TypeError;
-    return Value.fromFixnum(@intCast(a.fill_pointer));
+    if (!heap.isArray(v) or !heap.asArray(v).has_fill_pointer) return noFillPointer(ev, v);
+    return Value.fromFixnum(@intCast(heap.asArray(v).fill_pointer));
 }
 
 fn setFillPointerFn(p: *anyopaque, args: []const Value) Error!Value {
-    _ = p;
+    const ev = evaluator(p);
     if (args.len != 2) return Error.WrongArgCount;
     if (heap.isString(args[0])) {
         const s = heap.asString(args[0]);
-        if (!s.has_fill_pointer) return Error.TypeError;
+        if (!s.has_fill_pointer) return noFillPointer(ev, args[0]);
         s.len = try fillPointerValue(args[1], @intCast(s.capacity));
         return args[1];
     }
-    const a = try expectArray(args[0]);
-    if (!a.has_fill_pointer) return Error.TypeError;
+    if (!heap.isArray(args[0]) or !heap.asArray(args[0]).has_fill_pointer) {
+        return noFillPointer(ev, args[0]);
+    }
+    const a = heap.asArray(args[0]);
     a.fill_pointer = try fillPointerValue(args[1], a.totalSize());
     return args[1];
 }
@@ -651,14 +696,14 @@ fn setFillPointerFn(p: *anyopaque, args: []const Value) Error!Value {
 /// Room left past the fill pointer, and where the next element goes.
 const PushTarget = struct { index: usize, capacity: usize };
 
-fn pushTarget(v: Value) Error!PushTarget {
+fn pushTarget(ev: *Evaluator, v: Value) Error!PushTarget {
     if (heap.isString(v)) {
         const s = heap.asString(v);
-        if (!s.has_fill_pointer) return Error.TypeError;
+        if (!s.has_fill_pointer) return noFillPointer(ev, v);
         return .{ .index = @intCast(s.len), .capacity = @intCast(s.capacity) };
     }
-    const a = try expectArray(v);
-    if (!a.has_fill_pointer or a.rank != 1) return Error.TypeError;
+    if (!heap.isArray(v) or !heap.asArray(v).has_fill_pointer) return noFillPointer(ev, v);
+    const a = heap.asArray(v);
     return .{ .index = @intCast(a.fill_pointer), .capacity = a.totalSize() };
 }
 
@@ -666,7 +711,7 @@ fn pushTarget(v: Value) Error!PushTarget {
 /// fits the element type.
 pub fn storeAt(h: *heap.Heap, v: Value, index: usize, element: Value) Error!void {
     if (heap.isString(v)) {
-        if (element.tag() != .char) return Error.TypeError;
+        if (!stringAccepts(v, element)) return Error.TypeError;
         heap.asString(v).allocated()[index] = element.toChar();
         return;
     }
@@ -686,7 +731,7 @@ fn bumpFillPointer(v: Value, to: usize) void {
 fn vectorPushFn(p: *anyopaque, args: []const Value) Error!Value {
     const ev = evaluator(p);
     if (args.len != 2) return Error.WrongArgCount;
-    const target = try pushTarget(args[1]);
+    const target = try pushTarget(ev, args[1]);
     if (target.index >= target.capacity) return value.NIL;
     try storeAt(ev.heap, args[1], target.index, args[0]);
     bumpFillPointer(args[1], target.index + 1);
@@ -701,14 +746,14 @@ pub fn pushExtend(ev: *Evaluator, vector: Value, element: Value) Error!void {
 fn vectorPushExtendFn(p: *anyopaque, args: []const Value) Error!Value {
     const ev = evaluator(p);
     if (args.len < 2 or args.len > 3) return Error.WrongArgCount;
-    var target = try pushTarget(args[1]);
+    var target = try pushTarget(ev, args[1]);
     if (target.index >= target.capacity) {
         const extension: usize = if (args.len == 3) blk: {
             if (!args[2].isFixnum() or args[2].toFixnum() <= 0) return Error.TypeError;
             break :blk @intCast(args[2].toFixnum());
         } else @max(target.capacity, 4);
         try grow(ev, args[1], target.capacity + extension);
-        target = try pushTarget(args[1]);
+        target = try pushTarget(ev, args[1]);
     }
     try storeAt(ev.heap, args[1], target.index, args[0]);
     bumpFillPointer(args[1], target.index + 1);
@@ -732,9 +777,9 @@ fn grow(ev: *Evaluator, v: Value, capacity: usize) Error!void {
 }
 
 fn vectorPopFn(p: *anyopaque, args: []const Value) Error!Value {
-    _ = p;
+    const ev = evaluator(p);
     const v = try oneArg(args);
-    const target = try pushTarget(v);
+    const target = try pushTarget(ev, v);
     if (target.index == 0) return Error.ProgramError;
     const index = target.index - 1;
     bumpFillPointer(v, index);
@@ -754,7 +799,7 @@ fn adjustArrayFn(p: *anyopaque, args: []const Value) Error!Value {
     try dimensionList(ev, args[1], &sizes);
 
     if (heap.isString(args[0])) return adjustString(ev, args[0], sizes.items, options);
-    const a = try expectArray(args[0]);
+    const a = try expectArray(ev, args[0]);
     if (sizes.items.len != a.rank) return Error.TypeError;
 
     // A non-adjustable array is replaced rather than changed, so the
@@ -763,10 +808,16 @@ fn adjustArrayFn(p: *anyopaque, args: []const Value) Error!Value {
         var fresh = options;
         fresh.element_type = a.element_type;
         fresh.adjustable = false;
-        if (fresh.initial_contents == null and fresh.displaced_to == null) {
-            return copyInto(ev, args[0], sizes.items, fresh);
+        const result = if (fresh.initial_contents == null and fresh.displaced_to == null)
+            try copyInto(ev, args[0], sizes.items, fresh)
+        else
+            try makeGeneralArray(ev, sizes.items, fresh);
+        if (options.fill_pointer == null and a.has_fill_pointer) {
+            const r = heap.asArray(result);
+            r.has_fill_pointer = true;
+            r.fill_pointer = @min(a.fill_pointer, r.totalSize());
         }
-        return makeGeneralArray(ev, sizes.items, fresh);
+        return result;
     }
 
     const old_fill = a.fill_pointer;
@@ -784,13 +835,14 @@ fn adjustArrayFn(p: *anyopaque, args: []const Value) Error!Value {
     } else {
         const old = try ev.allocator.dupe(Value, heap.arrayElements(args[0]));
         defer ev.allocator.free(old);
+        const old_dims = try ev.allocator.dupe(u64, a.dimensions());
+        defer ev.allocator.free(old_dims);
         try ev.heap.resizeArray(args[0], sizes.items);
         const slots = heap.arrayElements(args[0]);
         const fill_value = options.initial_element orelse defaultElement(a.element_type);
         if (options.initial_element) |element| try checkElement(a.element_type, element);
         @memset(slots, fill_value);
-        const keep = @min(old.len, slots.len);
-        @memcpy(slots[0..keep], old[0..keep]);
+        copyBySubscripts(old, old_dims, slots, a.dimensions());
     }
     a.has_fill_pointer = had_fill;
     a.fill_pointer = @min(old_fill, a.totalSize());
@@ -805,11 +857,35 @@ fn adjustArrayFn(p: *anyopaque, args: []const Value) Error!Value {
 /// the original as still fits.
 fn copyInto(ev: *Evaluator, source: Value, sizes: []const usize, options: MakeArrayOptions) Error!Value {
     const result = try makeGeneralArray(ev, sizes, options);
-    const old = heap.arrayElements(source);
-    const slots = heap.arrayElements(result);
-    const keep = @min(old.len, slots.len);
-    @memcpy(slots[0..keep], old[0..keep]);
+    copyBySubscripts(
+        heap.arrayElements(source),
+        heap.asArray(source).dimensions(),
+        heap.arrayElements(result),
+        heap.asArray(result).dimensions(),
+    );
     return result;
+}
+
+/// Copy each element of `old`, laid out by `old_dims`, whose subscripts
+/// are also valid under `new_dims` to those subscripts of `new`.
+fn copyBySubscripts(old: []const Value, old_dims: []const u64, new: []Value, new_dims: []const u64) void {
+    for (new, 0..) |*slot, index| {
+        var rest = index;
+        var old_index: usize = 0;
+        var stride: usize = 1;
+        var inside = true;
+        var axis = new_dims.len;
+        while (axis > 0) {
+            axis -= 1;
+            const size: usize = @intCast(new_dims[axis]);
+            const subscript = rest % size;
+            rest /= size;
+            if (subscript >= old_dims[axis]) inside = false;
+            old_index += subscript * stride;
+            stride *= @intCast(old_dims[axis]);
+        }
+        if (inside) slot.* = old[old_index];
+    }
 }
 
 fn adjustString(ev: *Evaluator, v: Value, sizes: []const usize, options: MakeArrayOptions) Error!Value {
@@ -819,7 +895,7 @@ fn adjustString(ev: *Evaluator, v: Value, sizes: []const usize, options: MakeArr
     const replaces_contents = options.displaced_to != null or options.initial_contents != null;
     if (!s.adjustable or replaces_contents) {
         var fresh = options;
-        fresh.element_type = .character;
+        fresh.element_type = if (s.base) .base_char else .character;
         fresh.adjustable = s.adjustable;
         const result = try makeCharacterVector(ev, size, fresh);
         const r = heap.asString(result);
@@ -827,21 +903,19 @@ fn adjustString(ev: *Evaluator, v: Value, sizes: []const usize, options: MakeArr
             const keep = @min(s.capacity, size);
             @memcpy(r.allocated()[0..keep], s.allocated()[0..keep]);
         }
+        if (options.fill_pointer == null and s.has_fill_pointer) {
+            r.has_fill_pointer = true;
+            r.len = @min(s.len, size);
+        }
         if (!s.adjustable) return result;
         // The fresh string takes the old storage, so the collector frees
         // it with the fresh string, and `v` keeps its identity.
-        const old_fill_pointer: ?u64 = if (s.has_fill_pointer) s.len else null;
         std.mem.swap([*]u32, &s.codes, &r.codes);
         std.mem.swap(u64, &s.len, &r.len);
         std.mem.swap(u64, &s.capacity, &r.capacity);
         std.mem.swap(Value, &s.displaced_to, &r.displaced_to);
+        std.mem.swap(u64, &s.displaced_offset, &r.displaced_offset);
         std.mem.swap(bool, &s.has_fill_pointer, &r.has_fill_pointer);
-        if (options.fill_pointer == null) {
-            if (old_fill_pointer) |fp| {
-                s.has_fill_pointer = true;
-                s.len = @min(fp, size);
-            }
-        }
         return v;
     }
     const old: usize = @intCast(s.capacity);

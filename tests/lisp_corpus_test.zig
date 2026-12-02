@@ -296,7 +296,7 @@ test "function body corpus" {
 
 test "subtypep corpus" {
     const checked = try runCorpus("subtypep", @embedFile("lisp/subtypep-corpus.lisp"));
-    try testing.expectEqual(@as(u32, 157), checked);
+    try testing.expectEqual(@as(u32, 161), checked);
 }
 
 test "unwind-protect corpus" {

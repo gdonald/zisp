@@ -325,14 +325,13 @@ const Writer = struct {
                 const s = heap.asString(v);
                 try self.int(u8, @backingInt(Tag.string));
                 try self.int(u64, s.len);
-                try self.int(u8, @as(u8, @intFromBool(s.has_fill_pointer)) | (@as(u8, @intFromBool(s.adjustable)) << 1) | (@as(u8, @intFromBool(s.isDisplaced())) << 2));
+                try self.int(u8, @as(u8, @intFromBool(s.has_fill_pointer)) | (@as(u8, @intFromBool(s.adjustable)) << 1) | (@as(u8, @intFromBool(s.isDisplaced())) << 2) | (@as(u8, @intFromBool(s.base)) << 3));
                 if (s.isDisplaced()) {
                     try self.ref(s.displaced_to);
-                    const target = heap.asString(s.displaced_to);
-                    try self.int(u64, @intCast((@intFromPtr(s.codes) - @intFromPtr(target.codes)) / @sizeOf(u32)));
+                    try self.int(u64, s.displaced_offset);
                 } else {
                     try self.int(u64, s.capacity);
-                    for (s.codes[0..@intCast(s.capacity)]) |c| try self.int(u32, c);
+                    for (s.allocated()) |c| try self.int(u32, c);
                 }
             },
             .vector => {
@@ -836,9 +835,10 @@ fn makeObjects(l: *Loader, held: anytype) Error!void {
                 const capacity = try l.r.int(u64);
                 const s = try ev.heap.allocStringWithCapacity(@intCast(len), @intCast(capacity));
                 const str = heap.asString(s);
-                for (str.codes[0..@intCast(capacity)]) |*c| c.* = try l.r.int(u32);
+                for (str.allocated()) |*c| c.* = try l.r.int(u32);
                 str.has_fill_pointer = flags & 1 != 0;
                 str.adjustable = flags & 2 != 0;
+                str.base = flags & 8 != 0;
                 break :blk s;
             },
             .symbol => blk: {
@@ -1039,7 +1039,8 @@ fn linkObjects(l: *Loader, held: anytype) Error!void {
                 // A displaced string owns no storage of its own.
                 if (!s.isDisplaced()) ev.heap.storage.free(s.allocated());
                 s.displaced_to = to;
-                s.codes = heap.asString(to).codes + @as(usize, @intCast(offset));
+                s.displaced_offset = offset;
+                s.base = flags & 8 != 0;
                 s.len = len;
                 s.capacity = len;
                 s.has_fill_pointer = flags & 1 != 0;

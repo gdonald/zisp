@@ -71,6 +71,6 @@ test "every form in the collector corpus evaluates to T" {
             return error.TestUnexpectedResult;
         }
     }
-    try testing.expectEqual(@as(u32, 14), checked);
+    try testing.expectEqual(@as(u32, 15), checked);
     try testing.expect(fx.ev.gc_count >= 2);
 }

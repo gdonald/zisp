@@ -219,17 +219,7 @@ pub const Evacuator = struct {
             .readtable => try self.update(&heap.asReadtable(v).table),
             .string => {
                 const text = heap.asString(v);
-                if (text.isDisplaced()) {
-                    const before = text.displaced_to;
-                    try self.update(&text.displaced_to);
-                    // The characters are the target's, so the borrowed
-                    // pointer follows it.
-                    if (!before.equalsRaw(text.displaced_to)) {
-                        const source = heap.asString(text.displaced_to);
-                        const offset = text.codes - heap.asString(before).codes;
-                        text.codes = source.codes + offset;
-                    }
-                }
+                if (text.isDisplaced()) try self.update(&text.displaced_to);
             },
             .ratio => {
                 const r = heap.asRatio(v);

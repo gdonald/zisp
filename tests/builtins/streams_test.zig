@@ -573,3 +573,12 @@ test "finish-output on the console reports a missing or failing sink" {
     fx.ev.out = null;
     try fx.expectErr(Error.NoOutputStream, "(finish-output)");
 }
+
+test "a base-char string output stream returns a base string" {
+    const fx = try newFx();
+    defer fx.deinit(testing.allocator);
+    try fx.expectT("(eq (stream-element-type (make-string-output-stream :element-type 'base-char)) 'base-char)");
+    try fx.expectT("(typep (with-output-to-string (s nil :element-type 'base-char) (write-char #\\8 s)) 'simple-base-string)");
+    try fx.expectNil("(typep (with-output-to-string (s nil :element-type 'character) (write-char #\\8 s)) 'base-string)");
+    try fx.expectNil("(typep (get-output-stream-string (make-string-output-stream :allow-other-keys t)) 'base-string)");
+}

@@ -441,8 +441,7 @@ checking the predicate is a function designator and each one a sequence."
                           (nreverse kept)
                           (if end (%as-list (subseq sequence end)) nil))))
       (cond ((listp sequence) result)
-            ((stringp sequence) (coerce result 'string))
-            (t (coerce result 'vector))))))
+            (t (coerce result `(vector ,(array-element-type sequence))))))))
 
 (defun delete-duplicates (sequence &key test test-not key from-end (start 0) end)
   (remove-duplicates sequence :test test :test-not test-not :key key

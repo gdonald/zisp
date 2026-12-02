@@ -532,3 +532,118 @@ test "an array of each rank prints in the form the reader takes back" {
     try fx.expectText("(prin1-to-string (make-array nil))", "#0ANIL");
     try fx.expectText("(prin1-to-string (make-array '(2 2) :initial-contents '((1 2) (3 4))))", "#2A((1 2) (3 4))");
 }
+
+test "make-array takes the leftmost of a repeated key and honors allow-other-keys" {
+    const fx = try newFx();
+    defer fx.deinit(testing.allocator);
+    try fx.expectT("(equalp (make-array 2 :initial-element 'x :initial-element 'a) #(x x))");
+    try fx.expectT("(equalp (make-array 2 :initial-element 'a :bad t :allow-other-keys t) #(a a))");
+    try fx.expectT("(equalp (make-array 2 :allow-other-keys nil :initial-element 'a) #(a a))");
+    try fx.expectErr(Error.ProgramError, "(make-array 2 :bad t :allow-other-keys nil :allow-other-keys t)");
+}
+
+test "an element type is upgraded before the array is made" {
+    const fx = try newFx();
+    defer fx.deinit(testing.allocator);
+    try fx.expectT("(equal (array-element-type (make-array 2 :element-type '(integer 0 (256)))) '(unsigned-byte 8))");
+    try fx.expectT("(eq (array-element-type (make-array 2 :element-type '(integer 0 1))) 'bit)");
+    try fx.expectT("(typep (make-array 2 :element-type '(integer 0 (256))) '(array (integer 0 (256))))");
+}
+
+test "a base-char vector is a base string that holds only base characters" {
+    const fx = try newFx();
+    defer fx.deinit(testing.allocator);
+    try fx.expectT("(eq (upgraded-array-element-type 'base-char) 'base-char)");
+    try fx.expectT("(let ((s (make-array 2 :element-type 'base-char :initial-element #\\a))) (and (stringp s) (typep s 'simple-base-string) (eq (array-element-type s) 'base-char)))");
+    try fx.expectT("(typep (make-array 2 :element-type 'base-char :fill-pointer 1) 'base-string)");
+    try fx.expectNil("(typep (make-array 2 :element-type 'base-char :fill-pointer 1) 'simple-base-string)");
+    try fx.expectNil("(typep \"ab\" 'base-string)");
+    try fx.expectT("(typep (make-array 2 :element-type 'base-char) '(array base-char (2)))");
+    try fx.expectNil("(typep \"ab\" '(array base-char (2)))");
+    try fx.expectT("(typep (make-string 2 :element-type 'base-char) 'base-string)");
+    try fx.expectNil("(typep (make-string 2 :element-type 'character) 'base-string)");
+    try fx.expectT("(typep (coerce \"ab\" 'base-string) 'base-string)");
+    try fx.expectErr(Error.TypeError, "(make-array 1 :element-type 'base-char :initial-element (code-char 955))");
+    try fx.expectErr(Error.TypeError, "(make-array 1 :element-type 'base-char :initial-contents (list (code-char 955)))");
+    try fx.expectErr(Error.TypeError, "(setf (aref (make-array 1 :element-type 'base-char) 0) (code-char 955))");
+    try fx.expectErr(Error.TypeError, "(setf (row-major-aref (make-array 1 :element-type 'base-char) 0) (code-char 955))");
+    try fx.expectErr(Error.TypeError, "(setf (char (make-string 1 :element-type 'base-char) 0) (code-char 955))");
+    try fx.expectErr(Error.TypeError, "(vector-push (code-char 955) (make-array 1 :element-type 'base-char :fill-pointer 0))");
+    try fx.expectT("(char= (setf (char (make-string 1 :element-type 'base-char) 0) #\\b) #\\b)");
+}
+
+test "a multi-dimensional base-char array holds base characters" {
+    const fx = try newFx();
+    defer fx.deinit(testing.allocator);
+    try fx.expectT("(let ((a (make-array '(2 2) :element-type 'base-char))) (and (eq (array-element-type a) 'base-char) (char= (aref a 1 1) #\\space) (typep a '(array base-char (2 2)))))");
+    try fx.expectErr(Error.TypeError, "(setf (aref (make-array '(2 2) :element-type 'base-char) 0 0) (code-char 955))");
+}
+
+test "an array type with an explicit empty dimension list is rank zero" {
+    const fx = try newFx();
+    defer fx.deinit(testing.allocator);
+    try fx.expectT("(typep (make-array '()) '(array * nil))");
+    try fx.expectNil("(typep #(1 2) '(array * nil))");
+    try fx.expectNil("(typep #(1 2) '(array nil))");
+    try fx.expectT("(null (upgraded-array-element-type nil))");
+}
+
+test "the array accessors report the datum and type they wanted" {
+    const fx = try newFx();
+    defer fx.deinit(testing.allocator);
+    try fx.expectT("(handler-case (array-rank 3) (type-error (c) (and (eql (type-error-datum c) 3) (eq (type-error-expected-type c) 'array))))");
+    try fx.expectT("(handler-case (fill-pointer #(1)) (type-error (c) (and (not (typep (type-error-datum c) (type-error-expected-type c))) (equalp (type-error-datum c) #(1)))))");
+    try fx.expectT("(handler-case (fill-pointer \"a\") (type-error (c) (equal (type-error-datum c) \"a\")))");
+    try fx.expectT("(handler-case (setf (fill-pointer \"a\") 0) (type-error (c) (equal (type-error-datum c) \"a\")))");
+    try fx.expectT("(handler-case (setf (fill-pointer 3) 0) (type-error (c) (eql (type-error-datum c) 3)))");
+    try fx.expectT("(handler-case (vector-push 1 \"a\") (type-error (c) (equal (type-error-datum c) \"a\")))");
+    try fx.expectT("(handler-case (vector-pop 3) (type-error (c) (eql (type-error-datum c) 3)))");
+}
+
+test "adjust-array keeps each element at its subscripts" {
+    const fx = try newFx();
+    defer fx.deinit(testing.allocator);
+    try fx.expectT("(equalp (adjust-array (make-array '(2 3) :initial-contents '((1 2 3) (4 5 6))) '(3 2) :initial-element 0) #2a((1 2) (4 5) (0 0)))");
+    try fx.expectT("(let ((a (make-array '(2 3) :adjustable t :initial-contents '((1 2 3) (4 5 6))))) (adjust-array a '(1 4) :initial-element 0) (equalp a #2a((1 2 3 0))))");
+    try fx.expectT("(equalp (adjust-array (make-array '() :initial-element 7) '()) (make-array '() :initial-element 7))");
+}
+
+test "adjust-array keeps the fill pointer of a non-adjustable vector" {
+    const fx = try newFx();
+    defer fx.deinit(testing.allocator);
+    try fx.expectFix("(fill-pointer (adjust-array (make-array 5 :fill-pointer 3) 4))", 3);
+    try fx.expectFix("(fill-pointer (adjust-array (make-array 5 :fill-pointer 3) 2))", 2);
+    try fx.expectFix("(fill-pointer (adjust-array (make-array 5 :fill-pointer 3) 4 :fill-pointer 1))", 1);
+    try fx.expectText("(adjust-array (make-array 5 :element-type 'character :initial-contents \"abcde\" :fill-pointer 3) 4)", "abc");
+    try fx.expectText("(adjust-array (make-array 5 :element-type 'base-char :initial-contents \"abcde\" :fill-pointer 3 :adjustable t) 2)", "ab");
+}
+
+test "a string displaced to an adjusted string sees its new contents" {
+    const fx = try newFx();
+    defer fx.deinit(testing.allocator);
+    try fx.expectText(
+        \\(let* ((a0 (make-array 7 :initial-contents "xabcdey" :element-type 'character))
+        \\       (a1 (make-array 5 :displaced-to a0 :displaced-index-offset 1 :adjustable t :element-type 'character))
+        \\       (a2 (make-array 4 :displaced-to a1 :displaced-index-offset 1 :element-type 'character)))
+        \\  (adjust-array a1 5 :displaced-to a0 :displaced-index-offset 2 :element-type 'character)
+        \\  (assert (equal (multiple-value-list (array-displacement a2)) (list a1 1)))
+        \\  a2)
+    , "cdey");
+    try fx.expectText(
+        \\(let* ((a1 (make-array 4 :initial-contents "abcd" :adjustable t :element-type 'character))
+        \\       (a2 (make-array 2 :displaced-to a1 :displaced-index-offset 2 :element-type 'character)))
+        \\  (adjust-array a1 4 :initial-contents "wxyz")
+        \\  a2)
+    , "yz");
+}
+
+test "vector-push-extend on a displaced vector keeps the elements it was displaced to" {
+    const fx = try newFx();
+    defer fx.deinit(testing.allocator);
+    try fx.expectT(
+        \\(let* ((a1 (make-array 4 :initial-contents '(1 2 3 4)))
+        \\       (a2 (make-array 2 :displaced-to a1 :displaced-index-offset 1 :adjustable t :fill-pointer 2)))
+        \\  (vector-push-extend 9 a2)
+        \\  (and (equalp a2 #(2 3 9)) (equalp a1 #(1 2 3 4)) (null (array-displacement a2))))
+    );
+}

@@ -981,10 +981,24 @@ KEYS unless the first :allow-other-keys among them is true."
           (pprint-tab :section-relative 0 tabsize stream)
           (pprint-newline :fill stream))))
 
+(defun %deftype-lambda-list (lambda-list)
+  (let ((defaulting nil) (result nil) (rest lambda-list))
+    (do () ((atom rest))
+      (let ((param (car rest)))
+        (cond ((member param '(&optional &key)) (setq defaulting t))
+              ((member param '(&rest &body &aux &whole &environment &allow-other-keys))
+               (setq defaulting nil))
+              ((and defaulting (symbolp param)) (setq param (list param ''*)))
+              ((and defaulting (consp param) (null (cdr param)))
+               (setq param (list (car param) ''*))))
+        (setq result (cons param result))
+        (setq rest (cdr rest))))
+    (append (reverse result) rest)))
+
 (defmacro deftype (name lambda-list &body body)
   `(%put-deftype ',name
                  (lambda (%args)
-                   (destructuring-bind ,lambda-list %args ,@body))))
+                   (destructuring-bind ,(%deftype-lambda-list lambda-list) %args ,@body))))
 
 (defvar *%compiler-macros* (make-hash-table :test 'equal))
 

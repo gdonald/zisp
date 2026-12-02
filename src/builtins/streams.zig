@@ -228,6 +228,7 @@ fn streamElementTypeFn(p: *anyopaque, args: []const Value) Error!Value {
     const s = try expectStream(args[0]);
     return switch (s.element) {
         .character => ev.interner.intern("CHARACTER"),
+        .base_char => ev.interner.intern("BASE-CHAR"),
         .unsigned_byte_8 => byteType(ev, "UNSIGNED-BYTE", 8),
         .signed_byte_16 => byteType(ev, "SIGNED-BYTE", 16),
     };
@@ -956,7 +957,15 @@ fn makeStringInputStreamFn(p: *anyopaque, args: []const Value) Error!Value {
 fn makeStringOutputStreamFn(p: *anyopaque, args: []const Value) Error!Value {
     const ev = evaluator(p);
     if (args.len % 2 != 0) return Error.WrongArgCount;
-    return ev.heap.allocStream(emptyStream(.string, .output));
+    var stream = emptyStream(.string, .output);
+    var i: usize = 0;
+    while (i < args.len) : (i += 2) {
+        if (try keywordIs(ev, args[i], "ELEMENT-TYPE")) {
+            if (try arrays.elementTypeOf(ev, args[i + 1]) == .base_char) stream.element = .base_char;
+            break;
+        }
+    }
+    return ev.heap.allocStream(stream);
 }
 
 /// A string output stream that writes into `string` at its fill pointer.
@@ -976,6 +985,7 @@ fn getOutputStreamStringFn(p: *anyopaque, args: []const Value) Error!Value {
     const s = try expectStream(args[0]);
     if (s.kind != .string) return Error.TypeError;
     const text = try ev.heap.allocString(s.output.items);
+    heap.asString(text).base = s.element == .base_char;
     s.output.clearRetainingCapacity();
     s.write_position = 0;
     return text;

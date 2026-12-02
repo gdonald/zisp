@@ -624,6 +624,24 @@ test "a literal the binary format has no tag for makes a text fasl" {
     try testing.expect(std.mem.startsWith(u8, bytes, ";; zisp fasl"));
 }
 
+test "a base string literal makes a text fasl" {
+    const fx = try newFx();
+    defer fx.deinit(testing.allocator);
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try writeTemp(&tmp, "base.lisp",
+        \\(defun base-literal () #.(coerce "ab" 'base-string))
+    );
+    defer testing.allocator.free(path);
+    const form = try std.fmt.allocPrint(testing.allocator, "(compile-file \"{s}\")", .{path});
+    defer testing.allocator.free(form);
+    const fasl_path = try heap_mod.stringUtf8Alloc(testing.allocator, try fx.evalStr(form));
+    defer testing.allocator.free(fasl_path);
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, fasl_path, testing.allocator, .unlimited);
+    defer testing.allocator.free(bytes);
+    try testing.expect(std.mem.startsWith(u8, bytes, ";; zisp fasl"));
+}
+
 test "loading a name with no type compiles the source when it is newer than its fasl" {
     const fx = try newFx();
     defer fx.deinit(testing.allocator);

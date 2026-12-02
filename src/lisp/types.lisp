@@ -50,14 +50,18 @@
 (defparameter *%array-kinds*
   '(:simple-array-t :array-t
     :simple-array-character :array-character
+    :simple-array-base-char :array-base-char
     :simple-array-bit :array-bit
-    :simple-array-ub8 :array-ub8))
+    :simple-array-ub8 :array-ub8
+    :simple-array-nil :array-nil))
 
 (defparameter *%array-element-kinds*
   '((t :simple-array-t :array-t)
     (character :simple-array-character :array-character)
+    (base-char :simple-array-base-char :array-base-char)
     (bit :simple-array-bit :array-bit)
-    ((unsigned-byte 8) :simple-array-ub8 :array-ub8)))
+    ((unsigned-byte 8) :simple-array-ub8 :array-ub8)
+    (nil :simple-array-nil :array-nil)))
 
 (defun %kind-class (kind)
   (cond ((member kind *%float-kinds*) :float)
@@ -76,6 +80,10 @@ type when it is `*`. SIMPLE is :simple, :any or :not-simple."
         (unless (eq simple :not-simple) (push (cadr row) result))
         (unless (eq simple :simple) (push (caddr row) result))))
     result))
+
+(defun %string-kinds (simple)
+  "The kinds holding strings, of characters or of base characters."
+  (append (%array-kinds-of 'character simple) (%array-kinds-of 'base-char simple)))
 
 ;;; --- interval refinements ---
 ;;;
@@ -756,8 +764,10 @@ one this file knows. Each is built once."
     (simple-array (%ct-full-kinds (%array-kinds-of '* :simple)))
     (vector (%ct-vectors *%array-kinds*))
     (simple-vector (%ct-vectors '(:simple-array-t)))
-    ((string base-string) (%ct-vectors (%array-kinds-of 'character :any)))
-    ((simple-string simple-base-string) (%ct-vectors (%array-kinds-of 'character :simple)))
+    (string (%ct-vectors (%string-kinds :any)))
+    (base-string (%ct-vectors (%array-kinds-of 'base-char :any)))
+    (simple-string (%ct-vectors (%string-kinds :simple)))
+    (simple-base-string (%ct-vectors (%array-kinds-of 'base-char :simple)))
     (bit-vector (%ct-vectors (%array-kinds-of 'bit :any)))
     (simple-bit-vector (%ct-vectors (%array-kinds-of 'bit :simple)))
     (sequence (%ct-or (%ct-named 'list) (%ct-vectors *%array-kinds*)))
@@ -882,8 +892,10 @@ part type upgrades to."
          (%exact (%ct-arrays
                   (case head
                     (simple-vector '(:simple-array-t))
-                    ((string base-string) (%array-kinds-of 'character :any))
-                    ((simple-string simple-base-string) (%array-kinds-of 'character :simple))
+                    (string (%string-kinds :any))
+                    (base-string (%array-kinds-of 'base-char :any))
+                    (simple-string (%string-kinds :simple))
+                    (simple-base-string (%array-kinds-of 'base-char :simple))
                     (bit-vector (%array-kinds-of 'bit :any))
                     (simple-bit-vector (%array-kinds-of 'bit :simple)))
                   (list size))))))))
@@ -1055,8 +1067,10 @@ of OBJECTS, the only objects the answer could turn on."
     (if found
         upgraded
         (setf (gethash typespec *%upgraded-element-types*)
-              (cond ((subtypep typespec 'bit) 'bit)
+              (cond ((null typespec) nil)
+                    ((subtypep typespec 'bit) 'bit)
                     ((subtypep typespec '(unsigned-byte 8)) '(unsigned-byte 8))
+                    ((subtypep typespec 'base-char) 'base-char)
                     ((subtypep typespec 'character) 'character)
                     (t t))))))
 

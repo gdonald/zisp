@@ -154,14 +154,14 @@ pub const Writer = struct {
             },
             .string => {
                 const text = heap.asString(v);
-                if (text.isDisplaced() or text.has_fill_pointer or text.adjustable) return error.Unencodable;
+                if (text.isDisplaced() or text.has_fill_pointer or text.adjustable or text.base) return error.Unencodable;
                 return self.add(v);
             },
             .vector => {
                 const array = heap.asArray(v);
                 const displaced = !(array.displaced_to.raw == 0 or array.displaced_to.equalsRaw(value.NIL));
                 if (array.rank != 1 or array.adjustable or array.has_fill_pointer or displaced) return error.Unencodable;
-                if (array.element_type == .character) return error.Unencodable;
+                if (array.element_type == .character or array.element_type == .base_char) return error.Unencodable;
                 const index = try self.add(v);
                 if (array.element_type == .t) try self.pending.append(self.allocator, v);
                 return index;
@@ -318,7 +318,7 @@ pub const Writer = struct {
                                 try self.int(u32, @intCast(elements.len));
                                 for (elements) |element| try self.out.append(self.allocator, @intCast(element.toFixnum()));
                             },
-                            .character => unreachable,
+                            .character, .base_char => unreachable,
                         }
                     },
                     .function => {

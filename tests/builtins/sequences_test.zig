@@ -446,3 +446,12 @@ test "a dotted list is a type error that frees the elements gathered before its 
     try fx.expectErr(Error.TypeError, "(find 9 '(1 2 . 3))");
     try fx.expectErr(Error.TypeError, "(map 'list #'1+ '(1 2 . 3))");
 }
+
+test "a sequence function keeps a base string's element type in its result" {
+    const fx = try newFx();
+    defer fx.deinit(testing.allocator);
+    try fx.expectT("(eq (array-element-type (remove #\\a (coerce \"abc\" 'base-string))) 'base-char)");
+    try fx.expectT("(eq (array-element-type (copy-seq (coerce \"abc\" 'base-string))) 'base-char)");
+    try fx.expectT("(eq (array-element-type (remove-duplicates (coerce \"abca\" 'base-string))) 'base-char)");
+    try fx.expectT("(eq (array-element-type (remove #\\a \"abc\")) 'character)");
+}

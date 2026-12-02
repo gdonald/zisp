@@ -95,6 +95,7 @@ fn makeStringFn(p: *anyopaque, args: []const Value) Error!Value {
     const size: usize = @intCast(args[0].toFixnum());
 
     var fill: u32 = ' ';
+    var base = false;
     const initial_kw = try ev.interner.internKeyword("INITIAL-ELEMENT");
     const element_type_kw = try ev.interner.internKeyword("ELEMENT-TYPE");
     var i: usize = 1;
@@ -103,11 +104,13 @@ fn makeStringFn(p: *anyopaque, args: []const Value) Error!Value {
             fill = try charCode(args[i + 1]);
         } else if (args[i].equalsRaw(element_type_kw)) {
             if (!isCharacterType(args[i + 1])) return Error.TypeError;
+            base = !std.mem.eql(u8, symbol_mod.symbol(args[i + 1]).name, "CHARACTER");
         } else return Error.ProgramError;
     }
 
     const result = try ev.heap.allocStringUninitialized(size);
     @memset(heap.asString(result).slice(), fill);
+    heap.asString(result).base = base;
     return result;
 }
 
@@ -137,7 +140,9 @@ fn setCharFn(p: *anyopaque, args: []const Value) Error!Value {
     _ = p;
     if (args.len != 3) return Error.WrongArgCount;
     const chars = try charsOf(args[0]);
-    chars[try indexInto(chars, args[1])] = try charCode(args[2]);
+    const code = try charCode(args[2]);
+    if (code > 0xFF and heap.asString(args[0]).base) return Error.TypeError;
+    chars[try indexInto(chars, args[1])] = code;
     return args[2];
 }
 

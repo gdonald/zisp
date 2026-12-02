@@ -134,10 +134,6 @@ fn nameOf(class: Class) []const u8 {
 }
 
 fn classNamed(name: []const u8) ?Class {
-    // An array of base characters upgrades to one of characters, so the
-    // base string types are the string types.
-    if (std.mem.eql(u8, name, "BASE-STRING")) return .string;
-    if (std.mem.eql(u8, name, "SIMPLE-BASE-STRING")) return .simple_string;
     for (std.enums.values(Class)) |class| {
         if (std.mem.eql(u8, nameOf(class), name)) return class;
     }
@@ -332,6 +328,15 @@ fn headName(spec: Value) ?[]const u8 {
     return symbol_mod.symbol(head).name;
 }
 
+/// Whether `spec` was written with an argument at `index`, which tells an
+/// explicit NIL from an omitted one.
+fn hasArg(spec: Value, index: usize) bool {
+    var rest = heap.cdr(spec);
+    var i: usize = 0;
+    while (i < index and rest.isCons()) : (i += 1) rest = heap.cdr(rest);
+    return rest.isCons();
+}
+
 fn nthArg(spec: Value, index: usize) Value {
     var rest = heap.cdr(spec);
     var i: usize = 0;
@@ -375,6 +380,10 @@ fn isSimple(v: Value) bool {
 fn typepAtomic(ev: *Evaluator, v: Value, spec: Value) Error!bool {
     const name = symbol_mod.symbol(spec).name;
     if (std.mem.eql(u8, name, "SIMPLE-ARRAY")) return (heap.isString(v) or heap.isArray(v)) and isSimple(v);
+    if (std.mem.eql(u8, name, "BASE-STRING")) return heap.isString(v) and heap.asString(v).base;
+    if (std.mem.eql(u8, name, "SIMPLE-BASE-STRING")) {
+        return heap.isString(v) and heap.asString(v).base and isSimple(v);
+    }
     if (std.mem.eql(u8, name, "BIT")) {
         return v.isFixnum() and (v.toFixnum() == 0 or v.toFixnum() == 1);
     }
@@ -544,11 +553,11 @@ fn arrayType(ev: *Evaluator, v: Value, spec: Value, name: []const u8) Error!bool
         return heap.asString(v).len == @as(u64, @intCast(size.toFixnum()));
     }
     const element = nthArg(spec, 0);
-    if (!element.equalsRaw(value.NIL) and !isWildcard(element)) {
+    if (hasArg(spec, 0) and !isWildcard(element)) {
         if (!try elementTypeMatches(ev, v, element)) return false;
     }
     const dims = nthArg(spec, 1);
-    if (dims.equalsRaw(value.NIL) or isWildcard(dims)) return true;
+    if (!hasArg(spec, 1) or isWildcard(dims)) return true;
     // A vector's second argument is its length, where an array's is the
     // list of dimensions.
     if (std.mem.eql(u8, name, "VECTOR")) {
@@ -588,10 +597,11 @@ fn elementTypeMatches(ev: *Evaluator, v: Value, given: Value) Error!bool {
     const upgrade = ev.env.lookupFunction(try ev.interner.intern("UPGRADED-ARRAY-ELEMENT-TYPE"));
     const spec = if (upgrade) |f| try ev.callFunction(f, &.{given}) else given;
     const actual = if (heap.isString(v))
-        try ev.interner.intern("CHARACTER")
+        try ev.interner.intern(if (heap.asString(v).base) "BASE-CHAR" else "CHARACTER")
     else switch (heap.asArray(v).element_type) {
         .t => value.T,
         .character => try ev.interner.intern("CHARACTER"),
+        .base_char => try ev.interner.intern("BASE-CHAR"),
         .bit => try ev.interner.intern("BIT"),
         .unsigned_byte_8 => value.NIL,
     };

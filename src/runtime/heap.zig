@@ -63,27 +63,39 @@ pub const HeapString = extern struct {
     header: HeapHeader,
     len: u64,
     capacity: u64,
+    /// The string's own storage. A displaced string has none and leaves
+    /// this unread.
     codes: [*]u32,
-    /// The string this one is displaced to, or NIL. A displaced string owns
-    /// no storage: `codes` points into the target's, past its offset.
+    /// The string this one is displaced to, or NIL. A displaced string
+    /// reads the target's characters from `displaced_offset` on, looked up
+    /// on every access so that adjusting the target moves it too.
     displaced_to: Value = .{ .raw = 0 },
+    displaced_offset: u64 = 0,
     has_fill_pointer: bool,
     adjustable: bool,
-    _pad: [6]u8 = @splat(0),
+    /// Holds only base characters, which makes it a `base-string`.
+    base: bool = false,
+    _pad: [5]u8 = @splat(0),
 
     pub fn isDisplaced(self: *const HeapString) bool {
         return self.displaced_to.raw != 0;
     }
 
+    /// Where the characters start, following any chain of displacement.
+    pub fn chars(self: *const HeapString) [*]u32 {
+        if (!self.isDisplaced()) return self.codes;
+        return asString(self.displaced_to).chars() + @as(usize, @intCast(self.displaced_offset));
+    }
+
     pub fn slice(self: *HeapString) []u32 {
-        return self.codes[0..@intCast(self.len)];
+        return self.chars()[0..@intCast(self.len)];
     }
     pub fn constSlice(self: *const HeapString) []const u32 {
-        return self.codes[0..@intCast(self.len)];
+        return self.chars()[0..@intCast(self.len)];
     }
     /// Everything the storage can hold, past the fill pointer included.
     pub fn allocated(self: *HeapString) []u32 {
-        return self.codes[0..@intCast(self.capacity)];
+        return self.chars()[0..@intCast(self.capacity)];
     }
 };
 
@@ -121,7 +133,7 @@ pub const HeapRatio = extern struct {
 /// What an array's elements are constrained to. Storage is a `Value` slot
 /// per element whatever the type; the tag restricts what may be written
 /// and is what `array-element-type` reports.
-pub const ElementType = enum(u8) { t = 0, character = 1, bit = 2, unsigned_byte_8 = 3 };
+pub const ElementType = enum(u8) { t = 0, character = 1, bit = 2, unsigned_byte_8 = 3, base_char = 4 };
 
 /// Array of any rank, including vectors. Dimensions and elements are held
 /// indirectly so `adjust-array` can resize either without moving the
@@ -170,7 +182,7 @@ pub const StreamKind = enum(u8) { file, string, console, pretty, two_way, broadc
 pub const StreamDirection = enum(u8) { input, output, io, probe };
 
 /// What a stream's elements are.
-pub const StreamElement = enum(u8) { character, unsigned_byte_8, signed_byte_16 };
+pub const StreamElement = enum(u8) { character, unsigned_byte_8, signed_byte_16, base_char };
 
 /// How characters are encoded in a file stream's bytes.
 pub const ExternalFormat = enum(u8) { utf8, latin1 };
@@ -624,7 +636,7 @@ pub const Heap = struct {
         const s = asString(v);
         const codes = try self.storage.alloc(u32, capacity);
         const keep = @min(s.capacity, capacity);
-        @memcpy(codes[0..keep], s.codes[0..keep]);
+        @memcpy(codes[0..keep], s.allocated()[0..keep]);
         if (!s.isDisplaced()) self.storage.free(s.allocated());
         s.codes = codes.ptr;
         s.capacity = capacity;
@@ -733,7 +745,8 @@ pub const Heap = struct {
     }
 
     /// Give an array new dimensions, preserving the elements that still
-    /// fit in row-major order.
+    /// fit in row-major order. A displaced array gets storage of its own,
+    /// starting with the elements it was displaced to.
     pub fn resizeArray(self: *Heap, v: Value, sizes: []const usize) !void {
         const a = asArray(v);
         const dims = try self.storage.alloc(u64, sizes.len);
@@ -744,10 +757,9 @@ pub const Heap = struct {
         }
         const storage = try self.storage.alloc(Value, total);
         @memset(storage, value.NIL);
-        if (a.displaced_to.equalsRaw(value.NIL)) {
-            const keep = @min(a.storage_len, total);
-            @memcpy(storage[0..keep], a.storage[0..keep]);
-        }
+        const old = arrayElements(v);
+        const keep = @min(old.len, total);
+        @memcpy(storage[0..keep], old[0..keep]);
         self.storage.free(a.dims[0..a.rank]);
         self.storage.free(a.storage[0..@intCast(a.storage_len)]);
         a.rank = @intCast(sizes.len);

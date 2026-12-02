@@ -83,13 +83,14 @@
 (equal (answer '(array t (* 10 * * *)) '(array t 5)) '(t t))
 (equal (answer '(and (array * (* 10)) (array * (3 *))) '(array * (3 10))) '(t t))
 (equal (answer '(array t (1)) '(array t nil)) '(nil t))
-(equal (answer 'simple-string '(simple-array character (*))) '(t t))
-(equal (answer 'string '(vector character)) '(t t))
+(equal (answer 'simple-string '(simple-array character (*))) '(nil t))
+(equal (answer 'string '(vector character)) '(nil t))
+(equal (answer '(vector character) 'string) '(t t))
 (equal (answer 'simple-vector '(simple-array t (*))) '(t t))
 (equal (answer 'bit-vector '(vector bit)) '(t t))
 (equal (answer '(vector t 3) 'sequence) '(t t))
 (equal (answer '(simple-bit-vector 4) '(bit-vector *)) '(t t))
-(equal (answer '(string 3) '(base-string 3)) '(t t))
+(equal (answer '(base-string 3) '(string 3)) '(t t))
 (equal (answer '(simple-vector 2) '(vector * 2)) '(t t))
 (equal (answer `(eql ,(make-array 2)) '(simple-vector 2)) '(t t))
 (equal (answer `(eql ,(make-array 2 :adjustable t)) 'simple-array) '(nil t))
@@ -98,7 +99,9 @@
 (equal (answer `(eql ,(make-string 2)) 'string) '(t t))
 (eq (upgraded-array-element-type '(integer 0 1)) 'bit)
 (equal (upgraded-array-element-type '(integer 0 200)) '(unsigned-byte 8))
-(eq (upgraded-array-element-type 'base-char) 'character)
+(eq (upgraded-array-element-type 'base-char) 'base-char)
+(equal (answer '(array nil) '(array t)) '(nil t))
+(equal (answer '(array nil) 'array) '(t t))
 (eq (upgraded-array-element-type 'fixnum) t)
 
 ;; --- functions ---
@@ -189,6 +192,10 @@
   (deftype corpus-range (low high) `(integer ,low ,high))
   (and (equal (answer 'corpus-small '(corpus-range 0 20)) '(t t))
        (equal (answer '(corpus-range 5 30) 'corpus-small) '(nil t))))
+
+(progn
+  (deftype corpus-sized (&optional size &key (rank)) (declare (ignore rank)) `(array t ,size))
+  (equal (answer '(array t (2 3)) 'corpus-sized) '(t t)))
 
 ;; --- find-class ---
 

@@ -92,10 +92,16 @@ fn buildLike(ev: *Evaluator, source: Value, elements: []const Value) Error!Value
 
 fn elementTypeOf(v: Value) heap.ElementType {
     if (v.tag() == .heap and heap.heapType(v) == .vector) return heap.asArray(v).element_type;
+    if (heap.isString(v) and heap.asString(v).base) return .base_char;
     return .t;
 }
 
 fn buildTyped(ev: *Evaluator, kind: Kind, element_type: heap.ElementType, elements: []const Value) Error!Value {
+    if (kind == .string) {
+        const made = try stringOf(ev, elements);
+        heap.asString(made).base = element_type == .base_char;
+        return made;
+    }
     if (kind != .vector or element_type == .t or element_type == .character) return build(ev, kind, elements);
     const limit: i64 = if (element_type == .bit) 1 else 255;
     for (elements) |e| {
@@ -143,8 +149,6 @@ fn commonResultType(spec: Value) ?struct { kind: Kind, element_type: heap.Elemen
         .{ "SIMPLE-VECTOR", .vector, .t },
         .{ "STRING", .string, .character },
         .{ "SIMPLE-STRING", .string, .character },
-        .{ "BASE-STRING", .string, .character },
-        .{ "SIMPLE-BASE-STRING", .string, .character },
         .{ "BIT-VECTOR", .vector, .bit },
         .{ "SIMPLE-BIT-VECTOR", .vector, .bit },
     };

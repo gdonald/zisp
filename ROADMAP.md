@@ -759,7 +759,7 @@ Every test the suite's own driver runs passes, interpreted and compiled. The per
 - [ ] 11.5. Data types
   - [x] 11.5.1. `cons/`: 0 failures
   - [x] 11.5.2. `sequences/`: 0 failures
-  - [ ] 11.5.3. `arrays/`: 0 failures, including displaced, adjustable and fill-pointer arrays of every specialized element type
+  - [x] 11.5.3. `arrays/`: 0 failures, including displaced, adjustable and fill-pointer arrays of every specialized element type
   - [ ] 11.5.4. `strings/`: 0 failures
   - [ ] 11.5.5. `characters/`: 0 failures
   - [ ] 11.5.6. `hash-tables/`: 0 failures

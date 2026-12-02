@@ -46,6 +46,10 @@
   (defun room-value (key) (room-get key (room)))
   t)
 
+;; Tenure the definitions first, so none of them is promoted between two
+;; survivors.
+(gc)
+
 (progn
   (defparameter *gc-survivors* (gc-build 0 10000 nil))
   (= (length *gc-survivors*) 5000))
