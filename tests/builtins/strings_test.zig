@@ -388,3 +388,35 @@ test "concatenate rejects a bad result type, a bad sequence and a bad element" {
     try fx.expectErr(Error.TypeError, "(concatenate 'list '(1 . 2))");
     try fx.expectErr(Error.TypeError, "(concatenate 'string '(1))");
 }
+
+test "char and schar reach past the fill pointer" {
+    const fx = try newFx();
+    defer fx.deinit(testing.allocator);
+    try fx.expectText("(let ((s (make-array 4 :element-type 'character :initial-contents \"abcd\" :fill-pointer 2))) (setf (char s 3) #\\X) (setf (fill-pointer s) 4) s)", "abcX");
+    try fx.expectChar("(char (make-array 4 :element-type 'character :initial-contents \"abcd\" :fill-pointer 1) 3)", 'd');
+    try fx.expectErr(Error.TypeError, "(char (make-array 4 :element-type 'character :fill-pointer 1) 4)");
+}
+
+test "string-trim takes its character bag as a vector" {
+    const fx = try newFx();
+    defer fx.deinit(testing.allocator);
+    try fx.expectText("(string-trim #(#\\a #\\b) \"abcdaba\")", "cd");
+    try fx.expectText("(string-left-trim (vector #\\a 1) \"aac\")", "c");
+    try fx.expectText("(string-right-trim #() \"ab\")", "ab");
+}
+
+test "the string keyword arguments take the leftmost value and honor allow-other-keys" {
+    const fx = try newFx();
+    defer fx.deinit(testing.allocator);
+    try fx.expectText("(make-string 2 :initial-element #\\a :initial-element #\\b)", "aa");
+    try fx.expectText("(make-string 2 :bad t :allow-other-keys t :allow-other-keys nil :initial-element #\\a)", "aa");
+    try fx.expectErr(Error.ProgramError, "(make-string 2 :bad t :allow-other-keys nil :allow-other-keys t)");
+    try fx.expectErr(Error.ProgramError, "(make-string 2 :bad t)");
+    try fx.expectFix("(string< \"a\" \"b\" :allow-other-keys t :foo nil)", 0);
+    try fx.expectFix("(string< \"ab\" \"ac\" :start1 1 :start1 0 :start2 1 :start2 0)", 1);
+    try fx.expectT("(string= \"a\" \"a\" :allow-other-keys nil)");
+    try fx.expectErr(Error.ProgramError, "(string= \"a\" \"a\" :foo 1)");
+    try fx.expectText("(string-upcase \"abc\" :start 1 :end nil :allow-other-keys t :bad 1)", "aBC");
+    try fx.expectErr(Error.WrongArgCount, "(string-upcase \"abc\" :start)");
+    try fx.expectErr(Error.WrongArgCount, "(make-string 2 :initial-element)");
+}

@@ -94,24 +94,44 @@ fn makeStringFn(p: *anyopaque, args: []const Value) Error!Value {
     if (!args[0].isFixnum() or args[0].toFixnum() < 0) return Error.TypeError;
     const size: usize = @intCast(args[0].toFixnum());
 
-    var fill: u32 = ' ';
+    var given: [2]?Value = undefined;
+    try keywordValues(ev, args[1..], &.{ "INITIAL-ELEMENT", "ELEMENT-TYPE" }, &given);
+    const fill: u32 = if (given[0]) |v| try charCode(v) else ' ';
     var base = false;
-    const initial_kw = try ev.interner.internKeyword("INITIAL-ELEMENT");
-    const element_type_kw = try ev.interner.internKeyword("ELEMENT-TYPE");
-    var i: usize = 1;
-    while (i < args.len) : (i += 2) {
-        if (args[i].equalsRaw(initial_kw)) {
-            fill = try charCode(args[i + 1]);
-        } else if (args[i].equalsRaw(element_type_kw)) {
-            if (!isCharacterType(args[i + 1])) return Error.TypeError;
-            base = !std.mem.eql(u8, symbol_mod.symbol(args[i + 1]).name, "CHARACTER");
-        } else return Error.ProgramError;
+    if (given[1]) |v| {
+        if (!isCharacterType(v)) return Error.TypeError;
+        base = !std.mem.eql(u8, symbol_mod.symbol(v).name, "CHARACTER");
     }
 
     const result = try ev.heap.allocStringUninitialized(size);
     @memset(heap.asString(result).slice(), fill);
     heap.asString(result).base = base;
     return result;
+}
+
+/// Fill `out` with the value of each keyword in `names`, taken from its
+/// leftmost occurrence in `opts`, or null when it is absent. Any other
+/// keyword is a program error unless `:allow-other-keys` is true.
+fn keywordValues(ev: *Evaluator, opts: []const Value, names: []const []const u8, out: []?Value) Error!void {
+    if (opts.len % 2 != 0) return Error.WrongArgCount;
+    @memset(out, null);
+    const allow_kw = try ev.interner.internKeyword("ALLOW-OTHER-KEYS");
+    var allow_other_keys: ?bool = null;
+    var unknown_key = false;
+    var i: usize = 0;
+    outer: while (i < opts.len) : (i += 2) {
+        if (opts[i].equalsRaw(allow_kw)) {
+            if (allow_other_keys == null) allow_other_keys = !opts[i + 1].equalsRaw(value.NIL);
+            continue;
+        }
+        for (names, out) |name, *slot| {
+            if (!opts[i].equalsRaw(try ev.interner.internKeyword(name))) continue;
+            if (slot.* == null) slot.* = opts[i + 1];
+            continue :outer;
+        }
+        unknown_key = true;
+    }
+    if (unknown_key and allow_other_keys != true) return Error.ProgramError;
 }
 
 fn isCharacterType(spec: Value) bool {
@@ -129,17 +149,24 @@ fn indexInto(chars: []const u32, index_v: Value) Error!usize {
     return i;
 }
 
+/// Every character the string holds, past its fill pointer included,
+/// which is what `char` and `schar` index.
+fn storageOf(v: Value) Error![]u32 {
+    if (!heap.isString(v)) return Error.TypeError;
+    return heap.asString(v).allocated();
+}
+
 fn charFn(p: *anyopaque, args: []const Value) Error!Value {
     _ = p;
     if (args.len != 2) return Error.WrongArgCount;
-    const chars = try charsOf(args[0]);
+    const chars = try storageOf(args[0]);
     return Value.fromChar(@intCast(chars[try indexInto(chars, args[1])]));
 }
 
 fn setCharFn(p: *anyopaque, args: []const Value) Error!Value {
     _ = p;
     if (args.len != 3) return Error.WrongArgCount;
-    const chars = try charsOf(args[0]);
+    const chars = try storageOf(args[0]);
     const code = try charCode(args[2]);
     if (code > 0xFF and heap.asString(args[0]).base) return Error.TypeError;
     chars[try indexInto(chars, args[1])] = code;
@@ -156,43 +183,21 @@ const Bounds = struct {
     a_offset: usize,
 
     fn parse(ev: *Evaluator, a_all: []const u32, b_all: []const u32, opts: []const Value) Error!Bounds {
-        if (opts.len % 2 != 0) return Error.WrongArgCount;
-        var start1: usize = 0;
-        var end1: usize = a_all.len;
-        var start2: usize = 0;
-        var end2: usize = b_all.len;
-        var i: usize = 0;
-        while (i < opts.len) : (i += 2) {
-            const target = try boundKeyword(ev, opts[i]);
-            const bound = try boundValue(opts[i + 1], switch (target) {
-                .start1, .end1 => a_all.len,
-                .start2, .end2 => b_all.len,
-            });
-            switch (target) {
-                .start1 => start1 = bound orelse 0,
-                .end1 => end1 = bound orelse a_all.len,
-                .start2 => start2 = bound orelse 0,
-                .end2 => end2 = bound orelse b_all.len,
-            }
-        }
+        var given: [4]?Value = undefined;
+        try keywordValues(ev, opts, &.{ "START1", "END1", "START2", "END2" }, &given);
+        const start1 = try boundOr(given[0], a_all.len, 0);
+        const end1 = try boundOr(given[1], a_all.len, a_all.len);
+        const start2 = try boundOr(given[2], b_all.len, 0);
+        const end2 = try boundOr(given[3], b_all.len, b_all.len);
         if (start1 > end1 or start2 > end2) return Error.TypeError;
         return .{ .a = a_all[start1..end1], .b = b_all[start2..end2], .a_offset = start1 };
     }
 };
 
-const BoundKeyword = enum { start1, end1, start2, end2 };
-
-fn boundKeyword(ev: *Evaluator, key: Value) Error!BoundKeyword {
-    const names = [_]struct { name: []const u8, target: BoundKeyword }{
-        .{ .name = "START1", .target = .start1 },
-        .{ .name = "END1", .target = .end1 },
-        .{ .name = "START2", .target = .start2 },
-        .{ .name = "END2", .target = .end2 },
-    };
-    for (names) |entry| {
-        if (key.equalsRaw(try ev.interner.internKeyword(entry.name))) return entry.target;
-    }
-    return Error.ProgramError;
+/// A bounding index given as `v`, or `default` when it is absent or NIL.
+fn boundOr(v: ?Value, limit: usize, default: usize) Error!usize {
+    const given = v orelse return default;
+    return (try boundValue(given, limit)) orelse default;
 }
 
 /// NIL means "leave the default"; anything else must be an index in range.
@@ -272,18 +277,9 @@ const Region = struct {
     end: usize,
 
     fn parse(ev: *Evaluator, len: usize, opts: []const Value) Error!Region {
-        if (opts.len % 2 != 0) return Error.WrongArgCount;
-        var region = Region{ .start = 0, .end = len };
-        const start_kw = try ev.interner.internKeyword("START");
-        const end_kw = try ev.interner.internKeyword("END");
-        var i: usize = 0;
-        while (i < opts.len) : (i += 2) {
-            if (opts[i].equalsRaw(start_kw)) {
-                region.start = (try boundValue(opts[i + 1], len)) orelse 0;
-            } else if (opts[i].equalsRaw(end_kw)) {
-                region.end = (try boundValue(opts[i + 1], len)) orelse len;
-            } else return Error.ProgramError;
-        }
+        var given: [2]?Value = undefined;
+        try keywordValues(ev, opts, &.{ "START", "END" }, &given);
+        const region = Region{ .start = try boundOr(given[0], len, 0), .end = try boundOr(given[1], len, len) };
         if (region.start > region.end) return Error.TypeError;
         return region;
     }
@@ -354,10 +350,16 @@ fn nstringCapitalizeFn(p: *anyopaque, args: []const Value) Error!Value {
 const TrimSides = struct { left: bool, right: bool };
 
 /// True when `c` is one of the characters in the bag, a sequence of
-/// character designators given as a list or a string.
+/// character designators given as a list, a string or a vector.
 fn inBag(ev: *Evaluator, bag: Value, c: u32) Error!bool {
     if (heap.isString(bag)) {
         return std.mem.indexOfScalar(u32, heap.asString(bag).constSlice(), c) != null;
+    }
+    if (bag.tag() == .heap and heap.heapType(bag) == .vector and heap.asArray(bag).rank == 1) {
+        for (heap.arrayActive(bag)) |element| {
+            if (element.tag() == .char and element.toChar() == c) return true;
+        }
+        return false;
     }
     var rest = bag;
     while (rest.isCons()) : (rest = heap.cdr(rest)) {
