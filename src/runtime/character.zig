@@ -134,7 +134,7 @@ fn lookup(table: []const Mapping, c: u21) ?u21 {
 fn latinExtendedAPair(c: u21) ?Mapping {
     if (c < 0x100 or c > 0x17F) return null;
     // Letters with no partner, or one the tables above already cover.
-    if (c == 0x130 or c == 0x131 or c == 0x138 or c == 0x149 or c == 0x17F) return null;
+    if (c == 0x130 or c == 0x131 or c == 0x138 or c == 0x149 or c == 0x178 or c == 0x17F) return null;
     const even_is_upper = (c >= 0x100 and c <= 0x137) or (c >= 0x14A and c <= 0x177);
     const upper = if (even_is_upper) c & ~@as(u21, 1) else ((c - 1) | 1);
     return .{ .from = upper + 1, .to = upper };

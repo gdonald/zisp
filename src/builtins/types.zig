@@ -5,6 +5,7 @@
 
 const std = @import("std");
 const value = @import("../runtime/value.zig");
+const character = @import("../runtime/character.zig");
 const heap = @import("../runtime/heap.zig");
 const symbol_mod = @import("../runtime/symbol.zig");
 const instances = @import("instances.zig");
@@ -410,6 +411,7 @@ fn typepAtomic(ev: *Evaluator, v: Value, spec: Value) Error!bool {
     }
     if (std.mem.eql(u8, name, "COMPILED-FUNCTION")) return function.isCompiledFunction(v);
     if (std.mem.eql(u8, name, "EXTENDED-CHAR")) return v.tag() == .char and classOf(ev, v) == .character;
+    if (std.mem.eql(u8, name, "STANDARD-CHAR")) return v.tag() == .char and character.isStandard(v.toChar());
     // Bare, a byte type has no size limit: any non-negative integer for
     // `unsigned-byte`, any integer for `signed-byte`.
     if (std.mem.eql(u8, name, "UNSIGNED-BYTE")) return bignum.isInteger(v) and !bignum.isNegative(v);

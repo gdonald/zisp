@@ -305,3 +305,30 @@ test "the digit functions check their radix and arguments" {
     try fx.expectErr(Error.TypeError, "(digit-char -1)");
     try fx.expectErr(Error.TypeError, "(digit-char #\\1)");
 }
+
+test "name-char takes a symbol or a character as its name" {
+    const fx = try newFx();
+    defer fx.deinit(testing.allocator);
+    try fx.expectChar("(name-char 'space)", ' ');
+    try fx.expectChar("(name-char :newline)", '\n');
+    try fx.expectNil("(name-char #\\a)");
+}
+
+test "standard-char holds newline and the printing ASCII characters" {
+    const fx = try newFx();
+    defer fx.deinit(testing.allocator);
+    try fx.expectT("(every (lambda (c) (typep c 'standard-char)) \"az AZ09~\")");
+    try fx.expectT("(typep #\\Newline 'standard-char)");
+    try fx.expectNil("(typep #\\Tab 'standard-char)");
+    try fx.expectNil("(typep 97 'standard-char)");
+}
+
+test "capital y with diaeresis is its own uppercase and pairs with the small one" {
+    const fx = try newFx();
+    defer fx.deinit(testing.allocator);
+    try fx.expectT("(eql (char-upcase (code-char 376)) (code-char 376))");
+    try fx.expectT("(eql (char-downcase (code-char 376)) (code-char 255))");
+    try fx.expectT("(eql (char-upcase (code-char 255)) (code-char 376))");
+    try fx.expectT("(eql (char-upcase (code-char 377)) (code-char 377))");
+    try fx.expectT("(eql (char-upcase (code-char 378)) (code-char 377))");
+}

@@ -103,9 +103,16 @@ fn charNameFn(p: *anyopaque, args: []const Value) Error!Value {
 fn nameCharFn(p: *anyopaque, args: []const Value) Error!Value {
     const ev = evaluator(p);
     if (args.len != 1) return Error.WrongArgCount;
-    if (!heap.isString(args[0])) return Error.TypeError;
-    const text = try heap.stringUtf8Alloc(ev.allocator, args[0]);
+    var v = args[0];
+    if (v.isSymbol()) return nameToChar(symbol_mod.symbol(v).name);
+    if (v.tag() == .char) v = try ev.heap.allocStringFromChars(&.{v.toChar()});
+    if (!heap.isString(v)) return ev.typeMismatch(v, "(OR STRING SYMBOL CHARACTER)");
+    const text = try heap.stringUtf8Alloc(ev.allocator, v);
     defer ev.allocator.free(text);
+    return nameToChar(text);
+}
+
+fn nameToChar(text: []const u8) Value {
     const code = character.codeForName(text) orelse return value.NIL;
     return Value.fromChar(code);
 }
