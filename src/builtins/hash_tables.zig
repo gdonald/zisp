@@ -45,8 +45,8 @@ pub fn isHashTable(v: Value) bool {
     return v.tag() == .heap and heap.heapType(v) == .hash_table;
 }
 
-fn expectTable(v: Value) Error!*heap.HeapHashTable {
-    if (!isHashTable(v)) return Error.TypeError;
+fn expectTable(p: *anyopaque, v: Value) Error!*heap.HeapHashTable {
+    if (!isHashTable(v)) return evaluator(p).typeMismatch(v, "HASH-TABLE");
     return heap.asHashTable(v);
 }
 
@@ -94,8 +94,8 @@ fn makeHashTableFn(p: *anyopaque, args: []const Value) Error!Value {
 
     var hash_test: HashTest = .eql;
     var size: u64 = DEFAULT_SIZE;
-    var rehash_size = value.NIL;
-    var rehash_threshold = value.NIL;
+    var rehash_size = heap.DEFAULT_REHASH_SIZE;
+    var rehash_threshold = heap.DEFAULT_REHASH_THRESHOLD;
 
     var i: usize = 0;
     while (i < args.len) : (i += 2) {
@@ -136,7 +136,7 @@ pub fn findEntry(table: *heap.HeapHashTable, key: Value) ?u32 {
 fn gethashFn(p: *anyopaque, args: []const Value) Error!Value {
     const ev = evaluator(p);
     if (args.len < 2 or args.len > 3) return Error.WrongArgCount;
-    const table = try expectTable(args[1]);
+    const table = try expectTable(p, args[1]);
     if (findEntry(table, args[0])) |index| {
         return ev.setValues(&.{ table.entries.items[index].value, value.T });
     }
@@ -147,7 +147,7 @@ fn gethashFn(p: *anyopaque, args: []const Value) Error!Value {
 fn puthashFn(p: *anyopaque, args: []const Value) Error!Value {
     const ev = evaluator(p);
     if (args.len != 3) return Error.WrongArgCount;
-    _ = try expectTable(args[1]);
+    _ = try expectTable(p, args[1]);
     try put(ev, args[1], args[0], args[2]);
     return args[2];
 }
@@ -172,9 +172,8 @@ pub fn put(ev: *Evaluator, table_value: Value, key: Value, val: Value) Error!voi
 }
 
 fn remhashFn(p: *anyopaque, args: []const Value) Error!Value {
-    _ = p;
     if (args.len != 2) return Error.WrongArgCount;
-    const table = try expectTable(args[1]);
+    const table = try expectTable(p, args[1]);
     const index = findEntry(table, args[0]) orelse return value.NIL;
     table.entries.items[index].live = false;
     table.live_count -= 1;
@@ -184,7 +183,7 @@ fn remhashFn(p: *anyopaque, args: []const Value) Error!Value {
 fn clrhashFn(p: *anyopaque, args: []const Value) Error!Value {
     const ev = evaluator(p);
     if (args.len != 1) return Error.WrongArgCount;
-    const table = try expectTable(args[0]);
+    const table = try expectTable(p, args[0]);
     var it = table.buckets.valueIterator();
     while (it.next()) |bucket| bucket.deinit(ev.heap.storage);
     table.buckets.clearRetainingCapacity();
@@ -199,7 +198,7 @@ fn maphashFn(p: *anyopaque, args: []const Value) Error!Value {
     const ev = evaluator(p);
     if (args.len != 2) return Error.WrongArgCount;
     const fn_v = try callable(ev, args[0]);
-    const table = try expectTable(args[1]);
+    const table = try expectTable(p, args[1]);
     // Index rather than iterate: the function may add entries, and the
     // ones present when the walk started are the ones it must see.
     const seen = table.entries.items.len;
@@ -217,7 +216,7 @@ fn maphashFn(p: *anyopaque, args: []const Value) Error!Value {
 fn entriesFn(p: *anyopaque, args: []const Value) Error!Value {
     const ev = evaluator(p);
     if (args.len != 1) return Error.WrongArgCount;
-    const table = try expectTable(args[0]);
+    const table = try expectTable(p, args[0]);
     var held = ev.heap.protect();
     defer held.close();
     try held.push(value.NIL);
@@ -248,33 +247,29 @@ fn callable(ev: *Evaluator, designator: Value) Error!Value {
 // --- introspection ---
 
 fn countFn(p: *anyopaque, args: []const Value) Error!Value {
-    _ = p;
     if (args.len != 1) return Error.WrongArgCount;
-    return Value.fromFixnum(@intCast((try expectTable(args[0])).live_count));
+    return Value.fromFixnum(@intCast((try expectTable(p, args[0])).live_count));
 }
 
 /// The capacity, which is the requested size until the table outgrows it.
 fn sizeFn(p: *anyopaque, args: []const Value) Error!Value {
-    _ = p;
     if (args.len != 1) return Error.WrongArgCount;
-    const table = try expectTable(args[0]);
+    const table = try expectTable(p, args[0]);
     return Value.fromFixnum(@intCast(@max(table.requested_size, table.live_count)));
 }
 
 fn testFn(p: *anyopaque, args: []const Value) Error!Value {
     const ev = evaluator(p);
     if (args.len != 1) return Error.WrongArgCount;
-    return ev.interner.intern(testName((try expectTable(args[0])).hash_test));
+    return ev.interner.intern(testName((try expectTable(p, args[0])).hash_test));
 }
 
 fn rehashSizeFn(p: *anyopaque, args: []const Value) Error!Value {
-    _ = p;
     if (args.len != 1) return Error.WrongArgCount;
-    return (try expectTable(args[0])).rehash_size;
+    return (try expectTable(p, args[0])).rehash_size;
 }
 
 fn rehashThresholdFn(p: *anyopaque, args: []const Value) Error!Value {
-    _ = p;
     if (args.len != 1) return Error.WrongArgCount;
-    return (try expectTable(args[0])).rehash_threshold;
+    return (try expectTable(p, args[0])).rehash_threshold;
 }

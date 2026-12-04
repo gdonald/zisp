@@ -1171,15 +1171,17 @@ KEYS unless the first :allow-other-keys among them is true."
              (close ,var))))))
 
 (defmacro with-hash-table-iterator ((name table) &body body)
-  (let ((remaining (gensym)))
+  (let ((remaining (gensym))
+        (next (gensym)))
     `(let ((,remaining (%hash-table-entries ,table)))
-       (flet ((,name ()
+       (flet ((,next ()
                 (if (null ,remaining)
                     nil
                     (let ((entry (car ,remaining)))
                       (setq ,remaining (cdr ,remaining))
                       (values t (car entry) (cdr entry))))))
-         ,@body))))
+         (macrolet ((,name () '(,next)))
+           ,@body)))))
 
 (defmacro locally (&body body)
   (if (and (consp (car body)) (eq (caar body) 'declare))

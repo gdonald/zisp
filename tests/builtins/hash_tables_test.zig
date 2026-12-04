@@ -100,8 +100,8 @@ test "make-hash-table records size and the rehash parameters" {
     defer fx.deinit(testing.allocator);
     try fx.expectFix("(hash-table-size (make-hash-table :size 99))", 99);
     try fx.expectFix("(hash-table-rehash-size (make-hash-table :rehash-size 2))", 2);
-    try fx.expectNil("(hash-table-rehash-size (make-hash-table))");
-    try fx.expectNil("(hash-table-rehash-threshold (make-hash-table))");
+    try fx.expectT("(eql (hash-table-rehash-size (make-hash-table)) 1.5)");
+    try fx.expectT("(eql (hash-table-rehash-threshold (make-hash-table)) 1.0)");
     try fx.expectT("(equalp (hash-table-rehash-threshold (make-hash-table :rehash-threshold 0.75)) 0.75)");
 }
 
@@ -328,6 +328,30 @@ test "with-hash-table-iterator walks the pairs one at a time" {
         \\(let ((h (make-hash-table)))
         \\  (with-hash-table-iterator (next h) (next)))
     );
+}
+
+test "with-hash-table-iterator names a macro the body can expand" {
+    const fx = try newFx();
+    defer fx.deinit(testing.allocator);
+    try fx.expectT(
+        \\(with-hash-table-iterator (next (make-hash-table))
+        \\  (macrolet ((expands (&environment env)
+        \\               (if (equal (macroexpand '(next) env) '(next)) nil t)))
+        \\    (expands)))
+    );
+}
+
+test "sxhash gives two symbols with the same name the same hash" {
+    const fx = try newFx();
+    defer fx.deinit(testing.allocator);
+    try fx.expectT("(eql (sxhash (make-symbol \"FOO\")) (sxhash (make-symbol \"FOO\")))");
+}
+
+test "an accessor given a non-table reports it as the type error datum" {
+    const fx = try newFx();
+    defer fx.deinit(testing.allocator);
+    try fx.expectErr(Error.TypeError, "(hash-table-size 7)");
+    try testing.expectEqual(@as(i64, 7), fx.ev.error_datum.toFixnum());
 }
 
 test "traversal checks its arguments" {

@@ -331,6 +331,9 @@ pub const HeapStructure = extern struct {
 /// Which equality predicate a hash table compares keys with.
 pub const HashTest = enum(u8) { eq, eql, equal, equalp };
 
+pub const DEFAULT_REHASH_SIZE = Value.fromSingleFloat(1.5);
+pub const DEFAULT_REHASH_THRESHOLD = Value.fromSingleFloat(1.0);
+
 /// One key/value pair. A removed pair is left in place and skipped, so the
 /// indices held in the bucket lists stay valid.
 pub const HashEntry = struct {
@@ -681,7 +684,7 @@ pub const Heap = struct {
     }
 
     pub fn allocHashTable(self: *Heap) !Value {
-        return self.allocHashTableWith(.eql, 16, value.NIL, value.NIL);
+        return self.allocHashTableWith(.eql, 16, DEFAULT_REHASH_SIZE, DEFAULT_REHASH_THRESHOLD);
     }
 
     pub fn allocHashTableWith(

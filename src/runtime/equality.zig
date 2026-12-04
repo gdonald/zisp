@@ -7,6 +7,7 @@ const value = @import("value.zig");
 const heap = @import("heap.zig");
 const bignum = @import("bignum.zig");
 const character = @import("character.zig");
+const symbol = @import("symbol.zig");
 
 const Value = value.Value;
 pub const Test = heap.HashTest;
@@ -302,6 +303,7 @@ pub fn sxhash(v: Value) u64 {
 }
 
 fn sxhashAt(v: Value, depth: u32) u64 {
+    if (v.isSymbol()) return mix(13, hashBytes(symbol.name(v)));
     if (v.tag() != .heap and !v.isCons()) return eqlHash(v);
     if (v.isCons()) {
         if (depth >= MAX_HASH_DEPTH) return 4;

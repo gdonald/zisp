@@ -762,7 +762,7 @@ Every test the suite's own driver runs passes, interpreted and compiled. The per
   - [x] 11.5.3. `arrays/`: 0 failures, including displaced, adjustable and fill-pointer arrays of every specialized element type
   - [x] 11.5.4. `strings/`: 0 failures
   - [x] 11.5.5. `characters/`: 0 failures
-  - [ ] 11.5.6. `hash-tables/`: 0 failures
+  - [x] 11.5.6. `hash-tables/`: 0 failures
   - [ ] 11.5.7. `numbers/`: 0 failures, including float printing and reading round trips, `rational` and `rationalize`, and the irrational functions on complex arguments and branch cuts
   - [ ] 11.5.8. `structures/`: 0 failures
   - [ ] 11.5.9. `types-and-classes/`: 0 failures
