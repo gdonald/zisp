@@ -318,6 +318,45 @@ fn magnitudeApprox(n: Const) struct { value: f64, exponent: i32 } {
     };
 }
 
+/// The rational `num/den` (`den` positive) as the nearest float of type
+/// `T`, ties to even, through subnormals. Converting to `f64` first and
+/// then to `f32` would round twice.
+pub fn rationalToFloat(comptime T: type, h: *Heap, num: Value, den: Value) Error!T {
+    const precision: i64 = std.math.floatMantissaBits(T) + 1;
+    const lowest_bit: i64 = std.math.floatExponentMin(T) - std.math.floatMantissaBits(T);
+    var num_scratch = Scratch{};
+    var den_scratch = Scratch{};
+    var n = try num_scratch.view(num).abs().toManaged(h.storage);
+    defer n.deinit();
+    if (n.eqlZero()) return 0;
+    var d = try den_scratch.view(den).toManaged(h.storage);
+    defer d.deinit();
+
+    // Scale so the quotient carries two bits past the precision.
+    const shift: i64 = precision + 2 - (@as(i64, @intCast(n.bitCountAbs())) - @as(i64, @intCast(d.bitCountAbs())));
+    if (shift >= 0) try n.shiftLeft(&n, @intCast(shift)) else try d.shiftLeft(&d, @intCast(-shift));
+    var quotient = try Managed.init(h.storage);
+    defer quotient.deinit();
+    var remainder = try Managed.init(h.storage);
+    defer remainder.deinit();
+    try quotient.divTrunc(&remainder, &n, &d);
+
+    const quotient_bits: i64 = @intCast(quotient.bitCountAbs());
+    const exponent = quotient_bits - 1 - shift;
+    const lsb = @max(exponent - (precision - 1), lowest_bit);
+    const drop = lsb + shift;
+    const magnitude: T = if (drop > quotient_bits) 0 else blk: {
+        const q = quotient.toConst().toInt(u64) catch unreachable;
+        const dropped: u6 = @intCast(drop);
+        var mantissa = q >> dropped;
+        const rest = q & ((@as(u64, 1) << dropped) - 1);
+        const half = @as(u64, 1) << (dropped - 1);
+        if (rest > half or (rest == half and (!remainder.eqlZero() or mantissa & 1 == 1))) mantissa += 1;
+        break :blk @floatCast(std.math.ldexp(@as(f64, @floatFromInt(mantissa)), @intCast(lsb)));
+    };
+    return if (isNegative(num)) -magnitude else magnitude;
+}
+
 /// `num/den` as a float. Dividing the two magnitudes separately would
 /// overflow or underflow for a ratio like `1/2^1074`, so each side is
 /// scaled first and the scales are reapplied to the quotient.

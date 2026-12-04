@@ -1153,3 +1153,139 @@ test "dividing a float by zero signals division-by-zero" {
     try fx.expectErr(Error.DivisionByZero, "(/ 1.0 0.0)");
     try fx.expectErr(Error.DivisionByZero, "(/ 0.0d0)");
 }
+
+fn expectTypeError(fx: *Fixture, src: []const u8, datum: []const u8, expected: []const u8) !void {
+    try fx.expectErr(Error.TypeError, src);
+    const datum_text = try printer.printToOwnedSlice(testing.allocator, fx.ev.error_datum);
+    defer testing.allocator.free(datum_text);
+    try testing.expectEqualStrings(datum, datum_text);
+    const expected_text = try printer.printToOwnedSlice(testing.allocator, fx.ev.error_expected);
+    defer testing.allocator.free(expected_text);
+    try testing.expectEqualStrings(expected, expected_text);
+}
+
+test "a number function given a non-number reports it as the type error datum" {
+    const fx = try Fixture.init(testing.allocator);
+    defer fx.deinit(testing.allocator);
+    try expectTypeError(fx, "(+ 1 'a)", "A", "REAL");
+    try expectTypeError(fx, "(max 'a)", "A", "REAL");
+    try expectTypeError(fx, "(max 0 'a)", "A", "REAL");
+    try expectTypeError(fx, "(minusp 'a)", "A", "REAL");
+    try expectTypeError(fx, "(< 1 'a)", "A", "REAL");
+    try expectTypeError(fx, "(- 1/2 'a)", "A", "REAL");
+    try expectTypeError(fx, "(numerator 1.5)", "1.5", "RATIONAL");
+    try expectTypeError(fx, "(denominator 1.5)", "1.5", "RATIONAL");
+    try expectTypeError(fx, "(rational 'a)", "A", "REAL");
+    try expectTypeError(fx, "(float 1 2)", "2", "FLOAT");
+    try expectTypeError(fx, "(realpart 'a)", "A", "NUMBER");
+    try expectTypeError(fx, "(imagpart 'a)", "A", "NUMBER");
+    try expectTypeError(fx, "(conjugate 'a)", "A", "NUMBER");
+    try expectTypeError(fx, "(+ #c(1 2) 'a)", "A", "NUMBER");
+    try expectTypeError(fx, "(sqrt 'a)", "A", "NUMBER");
+    try expectTypeError(fx, "(atan 1 #c(1 2))", "#C(1 2)", "REAL");
+    try expectTypeError(fx, "(isqrt -4)", "-4", "UNSIGNED-BYTE");
+    try expectTypeError(fx, "(expt 2 'a)", "A", "NUMBER");
+    try expectTypeError(fx, "(ash 1 'a)", "A", "INTEGER");
+    try expectTypeError(fx, "(make-random-state 3)", "3", "RANDOM-STATE");
+}
+
+test "random reports a bad limit as a (real (0)) type error" {
+    const fx = try Fixture.init(testing.allocator);
+    defer fx.deinit(testing.allocator);
+    try expectTypeError(fx, "(random 0)", "0", "(REAL (0))");
+    try expectTypeError(fx, "(random -1.5)", "-1.5", "(REAL (0))");
+    try expectTypeError(fx, "(random 1/2)", "1/2", "(REAL (0))");
+}
+
+test "ash with a shift count past the fixnum range keeps only the sign" {
+    const fx = try Fixture.init(testing.allocator);
+    defer fx.deinit(testing.allocator);
+    try fx.expectFix("(ash -5 (- (ash 1 70)))", -1);
+    try fx.expectFix("(ash 5 (- (ash 1 70)))", 0);
+    try fx.expectFix("(ash 0 (ash 1 70))", 0);
+    try fx.expectErr(Error.OutOfMemory, "(ash 1 (ash 1 70))");
+    try fx.expectFix("(ash (- (ash 1 62)) (- (ash 1 62)))", -1);
+    try fx.expectFix("(ash 7 -3)", 0);
+}
+
+test "expt to an integer zero is one in the format of the base" {
+    const fx = try Fixture.init(testing.allocator);
+    defer fx.deinit(testing.allocator);
+    try fx.expectPrints("(expt 2.5 0)", "1.0");
+    try fx.expectPrints("(expt 2.5d0 0)", "1.0d0");
+    try fx.expectPrints("(expt #c(1.5 2.0) 0)", "#C(1.0 0.0)");
+    try fx.expectPrints("(expt #c(1 2) 0)", "1");
+    try fx.expectPrints("(expt 3 0)", "1");
+}
+
+test "expt to a float zero is one after contagion" {
+    const fx = try Fixture.init(testing.allocator);
+    defer fx.deinit(testing.allocator);
+    try fx.expectPrints("(expt -3 0.0d0)", "1.0d0");
+    try fx.expectPrints("(expt -3.0 0.0)", "1.0");
+    try fx.expectPrints("(expt #c(1 2) 0.0)", "#C(1.0 0.0)");
+}
+
+test "expt of a zero base to a power with a positive real part is the product's zero" {
+    const fx = try Fixture.init(testing.allocator);
+    defer fx.deinit(testing.allocator);
+    try fx.expectPrints("(expt 0 2.0)", "0.0");
+    try fx.expectPrints("(expt 0.0d0 2)", "0.0d0");
+    try fx.expectPrints("(expt #c(0.0 0.0) #c(2 1/2))", "#C(0.0 0.0)");
+    try fx.expectErr(Error.ArithmeticError, "(expt 0.0 -1.5)");
+    try fx.expectErr(Error.ArithmeticError, "(expt #c(0.0 0.0) #c(-1.0 1.0))");
+}
+
+test "imagpart of a float is zero carrying the float's sign" {
+    const fx = try Fixture.init(testing.allocator);
+    defer fx.deinit(testing.allocator);
+    try fx.expectPrints("(imagpart -2.5d0)", "-0.0d0");
+    try fx.expectPrints("(imagpart 1.5)", "0.0");
+    try fx.expectPrints("(imagpart 3)", "0");
+}
+
+test "float returns a float argument as it is" {
+    const fx = try Fixture.init(testing.allocator);
+    defer fx.deinit(testing.allocator);
+    try fx.expectPrints("(float 1.5d0)", "1.5d0");
+    try fx.expectPrints("(float 1.5d0 1.0)", "1.5");
+}
+
+test "a rational converts to the nearest float without rounding twice" {
+    const fx = try Fixture.init(testing.allocator);
+    defer fx.deinit(testing.allocator);
+    try fx.expectPrints("(float 1/3)", "0.33333334");
+    try fx.expectPrints("(float 1/3 1d0)", "0.3333333333333333d0");
+    try fx.expectPrints("(float (/ 1 (expt 2 150)))", "0.0");
+    try fx.expectPrints("(float (/ 1 (expt 2 160)))", "0.0");
+    try fx.expectPrints("(float (/ 3 (expt 2 150)))", "3.0e-45");
+    try fx.expectPrints("(float (/ 3 (expt 2 151)))", "1.0e-45");
+    try fx.expectPrints("(float (/ 1 (floor (expt 2 150) 3)))", "3.0e-45");
+    try fx.expectPrints("(float 0)", "0.0");
+    try fx.expectPrints("(float -5/2)", "-2.5");
+    try fx.expectPrints("(+ 1/3 1.0)", "1.3333334");
+    try fx.expectPrints("(- 1/3 1.0)", "-0.6666666");
+    try fx.expectPrints("(/ 2 3.0)", "0.6666667");
+    try fx.expectPrints("(nth-value 1 (floor 7/2 1.0))", "0.5");
+}
+
+test "rationalize reads back as the float it came from" {
+    const fx = try Fixture.init(testing.allocator);
+    defer fx.deinit(testing.allocator);
+    try fx.expectPrints("(rationalize 0.1)", "1/10");
+    try fx.expectPrints("(rationalize 0.75d0)", "3/4");
+    try fx.expectPrints("(rationalize 1.0)", "1");
+    try fx.expectT("(= (float (rationalize least-positive-single-float) 1.0) least-positive-single-float)");
+    try fx.expectT("(= (float (rationalize 8.131823e-18) 1.0) 8.131823e-18)");
+    try fx.expectT("(= (float (rationalize 0.5) 1.0) 0.5)");
+    try fx.expectT("(= (float (rationalize 2.0e-38) 1.0) 2.0e-38)");
+}
+
+test "incf and decf evaluate the delta before reading a variable" {
+    const fx = try Fixture.init(testing.allocator);
+    defer fx.deinit(testing.allocator);
+    try fx.expectPrints("(let ((x 0)) (list (decf x (setf x 1)) x))", "(0 0)");
+    try fx.expectPrints("(let ((x 0)) (list (incf x (setf x 1)) x))", "(2 2)");
+    try fx.expectPrints("(let ((x (list 5))) (list (incf (car x) (progn (setf (car x) 1) 2)) x))", "(3 (3))");
+    try fx.expectPrints("(let ((x 3)) (decf x) x)", "2");
+}

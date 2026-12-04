@@ -10,6 +10,8 @@
 (= (encode-universal-time 0 0 0 1 1 2000 0) 3155673600)
 (equal (multiple-value-list (decode-universal-time (encode-universal-time 5 4 3 2 1 2020 0) 0))
        '(5 4 3 2 1 2020 3 nil 0))
+(equal (multiple-value-list (decode-universal-time (encode-universal-time 0 0 1 1 1 1900 -5) -5))
+       '(0 0 1 1 1 1900 0 nil -5))
 (integerp (get-universal-time))
 
 ;; Text into characters and integers.

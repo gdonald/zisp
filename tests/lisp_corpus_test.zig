@@ -246,7 +246,7 @@ test "pretty printer corpus" {
 
 test "environment corpus" {
     const checked = try runCorpus("environment", @embedFile("lisp/environment-corpus.lisp"));
-    try testing.expectEqual(@as(u32, 50), checked);
+    try testing.expectEqual(@as(u32, 51), checked);
 }
 
 test "displaced string corpus" {

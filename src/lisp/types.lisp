@@ -849,6 +849,7 @@ part type upgrades to."
       (%exact (%ct-named 'complex))
       (%exact (%ct-full-kinds
                (case (upgraded-complex-part-type (car args))
+                 ((nil) nil)
                  (rational '(:complex-rational))
                  (single-float '(:complex-single))
                  (double-float '(:complex-double))
@@ -1082,7 +1083,8 @@ of OBJECTS, the only objects the answer could turn on."
     (if found
         upgraded
         (setf (gethash typespec *%upgraded-part-types*)
-              (cond ((subtypep typespec 'rational) 'rational)
+              (cond ((subtypep typespec nil) nil)
+                    ((subtypep typespec 'rational) 'rational)
                     ((subtypep typespec 'single-float) 'single-float)
                     ((subtypep typespec 'double-float) 'double-float)
                     ((subtypep typespec 'float) 'float)

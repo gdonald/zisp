@@ -12,6 +12,7 @@ const instances = @import("instances.zig");
 const package_mod = @import("../runtime/package.zig");
 const equality = @import("../runtime/equality.zig");
 const bignum = @import("../runtime/bignum.zig");
+const complex = @import("../runtime/complex.zig");
 const function = @import("../eval/function.zig");
 const eval_mod = @import("../eval/eval.zig");
 
@@ -476,6 +477,15 @@ fn typepCompound(ev: *Evaluator, v: Value, spec: Value) Error!bool {
         if (!try wildOrType(ev, heap.car(v), car_spec)) return false;
         return wildOrType(ev, heap.cdr(v), cdr_spec);
     }
+    if (std.mem.eql(u8, name, "COMPLEX")) {
+        if (!heap.isComplex(v)) return false;
+        const part_spec = nthArg(spec, 0);
+        if (heap.cdr(spec).equalsRaw(value.NIL) or
+            (part_spec.isSymbol() and std.mem.eql(u8, symbol_mod.symbol(part_spec).name, "*"))) return true;
+        const upgraded = try callNamed(ev, "UPGRADED-COMPLEX-PART-TYPE", &.{part_spec});
+        return try typep(ev, heap.asComplex(v).realpart, upgraded) and
+            try typep(ev, heap.asComplex(v).imagpart, upgraded);
+    }
     if (std.mem.eql(u8, name, "MOD")) {
         const limit = nthArg(spec, 0);
         if (!bignum.isInteger(v) or !limit.isFixnum()) return false;
@@ -686,18 +696,35 @@ fn coerceFn(p: *anyopaque, args: []const Value) Error!Value {
         }
     }
     if (std.mem.eql(u8, name, "CHARACTER")) return callNamed(ev, "CHARACTER", &.{args[0]});
-    if (std.mem.eql(u8, name, "FLOAT") or std.mem.eql(u8, name, "SINGLE-FLOAT") or
-        std.mem.eql(u8, name, "SHORT-FLOAT"))
-    {
-        return callNamed(ev, "FLOAT", &.{args[0]});
+    if (std.mem.eql(u8, name, "FLOAT")) return callNamed(ev, "FLOAT", &.{args[0]});
+    if (std.mem.eql(u8, name, "SINGLE-FLOAT") or std.mem.eql(u8, name, "SHORT-FLOAT")) {
+        return callNamed(ev, "FLOAT", &.{ args[0], Value.fromSingleFloat(0) });
     }
     if (std.mem.eql(u8, name, "DOUBLE-FLOAT") or std.mem.eql(u8, name, "LONG-FLOAT")) {
         return callNamed(ev, "FLOAT", &.{ args[0], try ev.heap.allocDoubleFloat(0) });
     }
-    if (std.mem.eql(u8, name, "COMPLEX")) return callNamed(ev, "COMPLEX", &.{args[0]});
+    if (std.mem.eql(u8, name, "COMPLEX")) return coerceComplex(ev, args[0], spec);
     if (std.mem.eql(u8, name, "FUNCTION")) return callNamed(ev, "SYMBOL-FUNCTION", &.{args[0]});
     if (std.mem.eql(u8, name, "T")) return args[0];
     return Error.TypeError;
+}
+
+/// A complex whose part type upgrades to a float type has both parts
+/// converted to it, so even a rational zero becomes a complex.
+fn coerceComplex(ev: *Evaluator, v: Value, spec: Value) Error!Value {
+    if (!spec.isCons() or heap.cdr(spec).equalsRaw(value.NIL)) return callNamed(ev, "COMPLEX", &.{v});
+    const upgraded = try callNamed(ev, "UPGRADED-COMPLEX-PART-TYPE", &.{nthArg(spec, 0)});
+    const part_name = if (upgraded.isSymbol()) symbol_mod.symbol(upgraded).name else "";
+    const float_parts = std.mem.eql(u8, part_name, "SINGLE-FLOAT") or
+        std.mem.eql(u8, part_name, "DOUBLE-FLOAT") or std.mem.eql(u8, part_name, "FLOAT");
+    if (!float_parts) return callNamed(ev, "COMPLEX", &.{v});
+    var held = ev.protect();
+    defer held.close();
+    try held.push(try callNamed(ev, "REALPART", &.{v}));
+    try held.push(try callNamed(ev, "IMAGPART", &.{v}));
+    try held.push(try callNamed(ev, "COERCE", &.{ held.items()[0], upgraded }));
+    try held.push(try callNamed(ev, "COERCE", &.{ held.items()[1], upgraded }));
+    return complex.make(ev.heap, held.items()[2], held.items()[3]);
 }
 
 fn callNamed(ev: *Evaluator, name: []const u8, args: []const Value) Error!Value {

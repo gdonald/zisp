@@ -40,8 +40,8 @@
     (error 'type-error :datum time-zone :expected-type '(rational -24 24))))
 
 (defun decode-universal-time (universal-time &optional time-zone)
-  (unless (and (integerp universal-time) (>= universal-time 0))
-    (error 'type-error :datum universal-time :expected-type 'unsigned-byte))
+  (unless (integerp universal-time)
+    (error 'type-error :datum universal-time :expected-type 'integer))
   (when time-zone (%check-time-zone time-zone))
   (let ((zone (or time-zone 0)))
     (multiple-value-bind (days seconds)

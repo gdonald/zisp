@@ -422,23 +422,27 @@ keyword arguments with those values in their place."
                     (,(car stores) (adjoin ,item-temp ,access-form ,@key-arguments)))
                ,store-form))))))
 
+(defun %modify-number-place (operator place delta env)
+  "Store OPERATOR applied to PLACE and DELTA back into PLACE. The place's
+subforms are evaluated first, then DELTA, and the place is read last."
+  (let* ((constant (numberp delta))
+         (delta-temp (if constant delta (gensym)))
+         (delta-binding (if constant nil (list (list delta-temp delta)))))
+    (if (%variable-place-p place env)
+        `(let (,@delta-binding)
+           (setq ,place (,operator ,place ,delta-temp)))
+        (multiple-value-bind (temps vals stores store-form access-form)
+            (get-setf-expansion place env)
+          `(let* (,@(%pair-lists temps vals)
+                  ,@delta-binding
+                  (,(car stores) (,operator ,access-form ,delta-temp)))
+             ,store-form)))))
+
 (defmacro incf (place &optional (delta 1) &environment env)
-  (if (%variable-place-p place env)
-      `(setq ,place (+ ,place ,delta))
-      (multiple-value-bind (temps vals stores store-form access-form)
-          (get-setf-expansion place env)
-        `(let* (,@(%pair-lists temps vals)
-                (,(car stores) (+ ,access-form ,delta)))
-           ,store-form))))
+  (%modify-number-place '+ place delta env))
 
 (defmacro decf (place &optional (delta 1) &environment env)
-  (if (%variable-place-p place env)
-      `(setq ,place (- ,place ,delta))
-      (multiple-value-bind (temps vals stores store-form access-form)
-          (get-setf-expansion place env)
-        `(let* (,@(%pair-lists temps vals)
-                (,(car stores) (- ,access-form ,delta)))
-           ,store-form))))
+  (%modify-number-place '- place delta env))
 
 ;; --- psetf, rotatef, shiftf, multiple-value-setq ---
 

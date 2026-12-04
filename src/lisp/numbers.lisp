@@ -153,6 +153,27 @@
           ((< whole (floor high)) (1+ whole))
           (t (+ whole (/ (%simplest-rational (/ (- high whole)) (/ (- low whole)))))))))
 
+;; The simplest rational in the open interval (low, high), 0 <= low < high,
+;; with a high of nil standing for no upper bound.
+(defun %simplest-rational-open (low high)
+  (let* ((whole (floor low))
+         (next (1+ whole)))
+    (if (or (null high) (< next high))
+        next
+        (+ whole (/ (%simplest-rational-open (/ (- high whole))
+                                             (if (= low whole) nil (/ (- low whole)))))))))
+
+(defun %lowest-in-binade-p (number significand exponent)
+  "Whether NUMBER is a normalized power of two, whose lower neighbor is
+half as far away as its upper one."
+  (and (= significand (ash 1 (1- (float-digits number))))
+       (> exponent (nth-value 1 (integer-decode-float
+                                 (if (typep number 'double-float)
+                                     least-positive-normalized-double-float
+                                     least-positive-normalized-single-float))))))
+
+;; The rationals that read back as NUMBER lie within half a gap of it on
+;; each side. An even significand wins a tie, so its interval is closed.
 (defun rationalize (number)
   (check-type number real)
   (if (rationalp number)
@@ -160,9 +181,14 @@
       (multiple-value-bind (significand exponent sign) (integer-decode-float number)
         (cond ((zerop significand) 0)
               ((>= exponent 0) (* sign (ash significand exponent)))
-              (t (let ((scale (ash 1 (- 1 exponent))))
-                   (* sign (%simplest-rational (/ (1- (* 2 significand)) scale)
-                                               (/ (1+ (* 2 significand)) scale)))))))))
+              (t (let* ((scale (ash 1 (- 1 exponent)))
+                        (high (/ (1+ (* 2 significand)) scale))
+                        (low (if (%lowest-in-binade-p number significand exponent)
+                                 (/ (1- (* 4 significand)) (* 2 scale))
+                                 (/ (1- (* 2 significand)) scale))))
+                   (* sign (if (evenp significand)
+                               (%simplest-rational low high)
+                               (%simplest-rational-open low high)))))))))
 
 (defun %float-quotient (quotient number divisor)
   (float quotient (cond ((and (floatp number) (floatp divisor)) (* 0 number divisor))

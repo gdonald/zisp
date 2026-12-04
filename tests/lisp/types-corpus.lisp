@@ -140,6 +140,27 @@
 (equal (concatenate 'list (coerce '(1 2) 'vector)) '(1 2))
 (string= (coerce '(#\a #\b) 'string) "ab")
 (eq (coerce 5 't) 5)
+(eql (coerce 0 '(complex single-float)) #c(0.0 0.0))
+(eql (coerce 1.5d0 'single-float) 1.5)
+(eql (coerce 1.5d0 'float) 1.5d0)
+(eql (coerce 1 '(complex double-float)) #c(1.0d0 0.0d0))
+(eql (coerce #c(1 2) '(complex float)) #c(1.0 2.0))
+(eql (coerce 1/2 '(complex rational)) 1/2)
+(eql (coerce 2 'complex) 2)
+(eql (coerce 2 '(complex *)) 2)
+
+;; --- complex types ---
+
+(typep #c(1 2) '(complex integer))
+(typep #c(1.0 2.0) '(complex single-float))
+(not (typep #c(1.0 2.0) '(complex rational)))
+(not (typep 1 '(complex rational)))
+(typep #c(1 2) '(complex *))
+(typep #c(1 2) '(complex))
+(not (typep #c(1 2) '(complex nil)))
+(null (upgraded-complex-part-type nil))
+(subtypep (upgraded-complex-part-type nil) (upgraded-complex-part-type 'float))
+(eq (upgraded-complex-part-type 'integer) 'rational)
 
 ;; --- check-type ---
 
