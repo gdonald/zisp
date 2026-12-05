@@ -614,6 +614,14 @@ excludes."
           ((typep part 'single-float) :complex-single)
           (t :complex-double))))
 
+;; A structure's kind is its name, except that a keyword would be read as
+;; a built-in kind, so a keyword-named structure has an uninterned symbol.
+(defun %structure-kind (name)
+  (if (keywordp name)
+      (or (get name '%structure-kind)
+          (setf (get name '%structure-kind) (make-symbol (symbol-name name))))
+      name))
+
 (defun %kind-of (object)
   (cond ((%instance-p object) (%instance-class object))
         ((symbolp object) (if (keywordp object) :keyword :symbol))
@@ -625,7 +633,7 @@ excludes."
         ((characterp object) (if (< (char-code object) 256) :base-char :extended-char))
         ((consp object) :cons)
         ((arrayp object) (%array-kind-of object))
-        ((%structure-p object) (%structure-name object))
+        ((%structure-p object) (%structure-kind (%structure-name object)))
         ((hash-table-p object) :hash-table)
         ((functionp object) (if (compiled-function-p object) :compiled-function :interpreted-function))
         ((packagep object) :package)
@@ -906,12 +914,12 @@ part type upgrades to."
     (cond ((and named (%memq spec '(function compiled-function)))
            (%exact (%ct-or named (%ct-clos-class (find-class 'function)))))
           (named (%exact named))
-          ((get spec '%structure-slots)
+          ((or (get spec '%structure-slots) (typep (find-class spec nil) 'structure-class))
            (%exact (%ct-full-kinds (let ((class (find-class spec nil)))
                                      (if class
-                                         (mapcar (lambda (c) (%class-ref c name))
+                                         (mapcar (lambda (c) (%structure-kind (%class-ref c name)))
                                                  (%class-descendants class))
-                                         (list spec))))))
+                                         (list (%structure-kind spec)))))))
           ((find-class spec nil) (%exact (%ct-clos-class (find-class spec))))
           ((get spec '%deftype-expander)
            (%parse (funcall (get spec '%deftype-expander) nil)))

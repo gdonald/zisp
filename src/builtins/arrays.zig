@@ -174,8 +174,8 @@ const MakeArrayOptions = struct {
 };
 
 const make_array_keys = [_][]const u8{
-    "ELEMENT-TYPE",  "INITIAL-ELEMENT", "INITIAL-CONTENTS",       "ADJUSTABLE",
-    "FILL-POINTER",  "DISPLACED-TO",    "DISPLACED-INDEX-OFFSET", "ALLOW-OTHER-KEYS",
+    "ELEMENT-TYPE", "INITIAL-ELEMENT", "INITIAL-CONTENTS",       "ADJUSTABLE",
+    "FILL-POINTER", "DISPLACED-TO",    "DISPLACED-INDEX-OFFSET", "ALLOW-OTHER-KEYS",
 };
 
 /// Which of `make_array_keys` names `key`, or null for any other key.

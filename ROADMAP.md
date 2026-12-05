@@ -764,7 +764,7 @@ Every test the suite's own driver runs passes, interpreted and compiled. The per
   - [x] 11.5.5. `characters/`: 0 failures
   - [x] 11.5.6. `hash-tables/`: 0 failures
   - [x] 11.5.7. `numbers/`: 0 failures, including float printing and reading round trips, `rational` and `rationalize`, and the irrational functions on complex arguments and branch cuts
-  - [ ] 11.5.8. `structures/`: 0 failures
+  - [x] 11.5.8. `structures/`: 0 failures
   - [ ] 11.5.9. `types-and-classes/`: 0 failures
 - [ ] 11.6. Files and streams
   - [ ] 11.6.1. `pathnames/`: 0 failures

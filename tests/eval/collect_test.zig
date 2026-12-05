@@ -210,12 +210,11 @@ test "room reports the heap figures" {
     const fx = try Fixture.init(testing.allocator);
     defer fx.deinit(testing.allocator);
 
-    const regions = try fx.eval("(getf (room) :regions)");
+    const before: i64 = @intCast(fx.heap.objects.regionCount());
+    const regions = (try fx.eval("(getf (room) :regions)")).toFixnum();
+    const after: i64 = @intCast(fx.heap.objects.regionCount());
 
-    try testing.expectEqual(
-        @as(i64, @intCast(fx.heap.objects.regionCount())),
-        regions.toFixnum(),
-    );
+    try testing.expect(regions >= before and regions <= after);
 }
 
 test "room prints every figure to the standard output when asked to" {

@@ -304,3 +304,84 @@ test "a plist entry before the slot list is skipped" {
         try fx.printed("(format nil \"~S\" (cl::%make-structure 'raw 7))"),
     );
 }
+
+test "a conc-name option with no argument names accessors after the slots" {
+    const fx = try newFx();
+    defer fx.deinit(testing.allocator);
+    _ = try fx.evalStr("(defstruct (bare-entry :conc-name) bare-left)");
+    _ = try fx.evalStr("(defstruct (empty-entry (:conc-name)) empty-left)");
+    try fx.expectFix("(bare-left (make-bare-entry :bare-left 3))", 3);
+    try fx.expectFix("(empty-left (make-empty-entry :empty-left 4))", 4);
+}
+
+test "a conc-name of nil keeps a slot symbol from another package as the accessor" {
+    const fx = try newFx();
+    defer fx.deinit(testing.allocator);
+    _ = try fx.evalStr("(defpackage \"STRUCT-SLOT-HOME\" (:use))");
+    _ = try fx.evalStr("(defstruct (homed (:conc-name nil)) struct-slot-home::width)");
+    try fx.expectFix("(struct-slot-home::width (make-homed :width 6))", 6);
+}
+
+test "a constructor option with no name defines the default constructor" {
+    const fx = try newFx();
+    defer fx.deinit(testing.allocator);
+    _ = try fx.evalStr("(defstruct (plain-built :constructor) a)");
+    _ = try fx.evalStr("(defstruct (both-built (:constructor) (:constructor build-both (a))) a)");
+    try fx.expectFix("(plain-built-a (make-plain-built :a 1))", 1);
+    try fx.expectFix("(both-built-a (make-both-built :a 2))", 2);
+    try fx.expectFix("(both-built-a (build-both 3))", 3);
+}
+
+test "boa optional and key parameters without a default take the slot initform" {
+    const fx = try newFx();
+    defer fx.deinit(testing.allocator);
+    _ = try fx.evalStr("(defstruct (optional-boa (:constructor build-optional (&optional a (b 20) c))) (a 1) (b 2) (c 3 :type integer))");
+    _ = try fx.evalStr("(defstruct (key-boa (:constructor build-key (&key a ((:bee b)) &allow-other-keys))) (a 1) (b 2))");
+    try fx.expectFix("(optional-boa-a (build-optional))", 1);
+    try fx.expectFix("(optional-boa-b (build-optional))", 20);
+    try fx.expectFix("(optional-boa-c (build-optional 7))", 3);
+    try fx.expectFix("(key-boa-a (build-key :other 5))", 1);
+    try fx.expectFix("(key-boa-b (build-key))", 2);
+    try fx.expectFix("(key-boa-b (build-key :bee 8))", 8);
+}
+
+test "the keyword constructor accepts slots named by keywords, nil and constants" {
+    const fx = try newFx();
+    defer fx.deinit(testing.allocator);
+    _ = try fx.evalStr("(defstruct odd-names :first nil pi)");
+    try fx.expectFix("(odd-names-first (make-odd-names :first 1))", 1);
+    try fx.expectFix("(odd-names-nil (make-odd-names :nil 2))", 2);
+    try fx.expectFix("(odd-names-pi (make-odd-names :pi 3))", 3);
+}
+
+test "a slot named by a special variable is not bound while other initforms run" {
+    const fx = try newFx();
+    defer fx.deinit(testing.allocator);
+    _ = try fx.evalStr("(defvar *outer-default* 100)");
+    _ = try fx.evalStr("(defstruct shadowing (*outer-default* 0) (after *outer-default*))");
+    try fx.expectFix("(let ((*outer-default* 10)) (shadowing-after (make-shadowing :*outer-default* 200)))", 10);
+}
+
+test "a slotless structure and a keyword-named structure are subtypes of structure-object" {
+    const fx = try newFx();
+    defer fx.deinit(testing.allocator);
+    _ = try fx.evalStr("(defstruct slotless)");
+    _ = try fx.evalStr("(defstruct :keyword-named a)");
+    _ = try fx.evalStr("(defstruct (keyword-child (:include :keyword-named)))");
+    try fx.expectT("(subtypep 'slotless 'structure-object)");
+    try fx.expectT("(subtypep :keyword-named 'structure-object)");
+    try fx.expectT("(subtypep 'keyword-child :keyword-named)");
+    try fx.expectNil("(subtypep :keyword-named 'keyword-child)");
+    try fx.expectNil("(subtypep :keyword-named 'keyword)");
+    try fx.expectT("(typep (make-keyword-child) :keyword-named)");
+}
+
+test "typed structure constructors fill slots around the padding and the name" {
+    const fx = try newFx();
+    defer fx.deinit(testing.allocator);
+    _ = try fx.evalStr("(defstruct (typed-row (:type list) :named (:initial-offset 1) (:constructor) (:constructor build-row (b &optional a))) (a 5) b)");
+    _ = try fx.evalStr("(defstruct (typed-cells (:type (vector t)) (:conc-name nil)) :cell-one cell-two)");
+    try fx.expectT("(equal (make-typed-row :a 1 :b 2) '(nil typed-row 1 2))");
+    try fx.expectT("(equal (build-row 9) '(nil typed-row 5 9))");
+    try fx.expectT("(equalp (make-typed-cells :cell-one 1 :cell-two 2) #(1 2))");
+}

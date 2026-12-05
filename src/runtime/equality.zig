@@ -358,7 +358,7 @@ fn equalpHash(v: Value, depth: u32) u64 {
     }
     if (isTable(v)) {
         const table = heap.asHashTable(v);
-        return mix(9, mix(@intFromEnum(table.hash_test), table.live_count));
+        return mix(9, mix(@backingInt(table.hash_test), table.live_count));
     }
     return v.raw;
 }
