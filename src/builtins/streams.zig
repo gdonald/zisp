@@ -340,7 +340,7 @@ fn openFn(p: *anyopaque, args: []const Value) Error!Value {
     const existing = try readWholeFile(ev, path);
 
     if (existing == null) {
-        const missing = options.if_does_not_exist orelse defaultIfMissing(ev, options.direction);
+        const missing = options.if_does_not_exist orelse try defaultIfMissing(ev, options);
         if (try keywordIs(ev, missing, "ERROR")) return Error.FileError;
         if (missing.equalsRaw(value.NIL)) return value.NIL;
         if (!try keywordIs(ev, missing, "CREATE")) return Error.TypeError;
@@ -368,12 +368,16 @@ fn openFn(p: *anyopaque, args: []const Value) Error!Value {
     return ev.heap.allocStream(stream);
 }
 
-fn defaultIfMissing(ev: *Evaluator, direction: heap.StreamDirection) Value {
-    const name = switch (direction) {
-        .input, .probe => "ERROR",
-        .output, .io => "CREATE",
+fn defaultIfMissing(ev: *Evaluator, options: OpenOptions) Error!Value {
+    return switch (options.direction) {
+        .probe => value.NIL,
+        .input => ev.interner.internKeyword("ERROR"),
+        .output, .io => {
+            const clash = options.if_exists orelse return ev.interner.internKeyword("CREATE");
+            const keeps_file = try keywordIs(ev, clash, "OVERWRITE") or try keywordIs(ev, clash, "APPEND");
+            return ev.interner.internKeyword(if (keeps_file) "ERROR" else "CREATE");
+        },
     };
-    return ev.interner.internKeyword(name) catch value.NIL;
 }
 
 /// Set up the write buffer according to `:if-exists`. The file itself is

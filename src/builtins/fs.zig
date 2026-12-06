@@ -57,10 +57,14 @@ pub fn realPath(io: std.Io, allocator: std.mem.Allocator, path: []const u8) FsEr
         _ = cwd().statFile(io, path, .{}) catch return error.FileError;
         return allocator.dupeSentinel(u8, path, 0);
     }
-    return cwd().realPathFileAlloc(io, path, allocator) catch |e| switch (e) {
+    const resolved = cwd().realPathFileAlloc(io, path, allocator) catch |e| switch (e) {
         error.OutOfMemory => return error.OutOfMemory,
         else => return error.FileError,
     };
+    const info = cwd().statFile(io, resolved, .{}) catch return resolved;
+    if (info.kind != .directory or std.mem.endsWith(u8, resolved, "/")) return resolved;
+    defer allocator.free(resolved);
+    return std.mem.concatWithSentinel(allocator, u8, &.{ resolved, "/" }, 0);
 }
 
 pub fn deleteFile(io: std.Io, path: []const u8) FsError!void {

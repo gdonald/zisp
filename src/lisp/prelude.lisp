@@ -1041,9 +1041,12 @@ KEYS unless the first :allow-other-keys among them is true."
     (append (reverse result) rest)))
 
 (defmacro deftype (name lambda-list &body body)
+  (when (and (stringp (car body)) (cdr body)) (pop body))
   `(%put-deftype ',name
                  (lambda (%args)
-                   (destructuring-bind ,(%deftype-lambda-list lambda-list) %args ,@body))))
+                   (destructuring-bind ,(%deftype-lambda-list lambda-list) %args
+                     ,@(%leading-declares body)
+                     (block ,name ,@(%strip-declares body))))))
 
 (defvar *%compiler-macros* (make-hash-table :test 'equal))
 

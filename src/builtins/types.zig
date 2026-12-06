@@ -219,7 +219,7 @@ fn classOf(ev: *Evaluator, v: Value) Class {
     if (v.isFixnum()) return .fixnum;
     if (v.tag() == .char) return if (v.toChar() <= 0xFF) .base_char else .character;
     if (v.isSingleFloat()) return .single_float;
-    if (v.tag() != .heap) return .t_type;
+    if (v.tag() != .heap) return .atom;
     return switch (heap.heapType(v)) {
         .bignum => .bignum,
         .ratio => .ratio,
@@ -234,8 +234,8 @@ fn classOf(ev: *Evaluator, v: Value) Class {
         .stream => .stream,
         .random_state => .random_state,
         .readtable => .readtable,
-        .structure => if (instances.isStandardInstance(v)) .t_type else .structure_object,
-        else => .t_type,
+        .structure => if (instances.isStandardInstance(v)) .atom else .structure_object,
+        else => .atom,
     };
 }
 
@@ -253,7 +253,52 @@ fn typeOfFn(p: *anyopaque, args: []const Value) Error!Value {
         return class;
     }
     if (heap.isStructure(v) and heap.asStructure(v).name.isSymbol()) return heap.asStructure(v).name;
+    if (bignum.isInteger(v)) return integerTypeOf(ev, v);
+    if (heap.isStream(v)) return ev.interner.intern(streamTypeName(heap.asStream(v).kind));
+    if (heap.isString(v) or heap.isArray(v)) return arrayTypeOf(ev, v);
+    if (v.tag() == .char) return ev.interner.intern(characterTypeName(v.toChar()));
+    if (function.isCompiledFunction(v)) return ev.interner.intern("COMPILED-FUNCTION");
     return ev.interner.intern(nameOf(classOf(ev, v)));
+}
+
+fn characterTypeName(code: u21) []const u8 {
+    if (character.isStandard(code)) return "STANDARD-CHAR";
+    return if (code <= 0xFF) "BASE-CHAR" else "EXTENDED-CHAR";
+}
+
+fn arrayTypeOf(ev: *Evaluator, v: Value) Error!Value {
+    var held = ev.heap.protect();
+    defer held.close();
+    const element_type = try callNamed(ev, "ARRAY-ELEMENT-TYPE", &.{v});
+    try held.push(element_type);
+    const dimensions = try callNamed(ev, "ARRAY-DIMENSIONS", &.{v});
+    try held.push(dimensions);
+    const head = try ev.interner.intern(if (isSimple(v)) "SIMPLE-ARRAY" else "ARRAY");
+    return ev.heap.list(&.{ head, element_type, dimensions });
+}
+
+/// A non-negative integer's type has to fall under `unsigned-byte`, so
+/// it is a range rather than `fixnum` or `bignum`.
+fn integerTypeOf(ev: *Evaluator, v: Value) Error!Value {
+    if (bignum.isNegative(v)) return ev.interner.intern(if (v.isFixnum()) "FIXNUM" else "BIGNUM");
+    if (v.isFixnum() and v.toFixnum() <= 1) return ev.interner.intern("BIT");
+    const integer = try ev.interner.intern("INTEGER");
+    if (v.isFixnum()) return ev.heap.list(&.{ integer, Value.fromFixnum(0), Value.fromFixnum(value.FIXNUM_MAX) });
+    const above_fixnums = try ev.heap.list(&.{Value.fromFixnum(value.FIXNUM_MAX)});
+    return ev.heap.list(&.{ integer, above_fixnums });
+}
+
+fn streamTypeName(kind: heap.StreamKind) []const u8 {
+    return switch (kind) {
+        .file => "FILE-STREAM",
+        .string => "STRING-STREAM",
+        .two_way => "TWO-WAY-STREAM",
+        .broadcast => "BROADCAST-STREAM",
+        .synonym => "SYNONYM-STREAM",
+        .concatenated => "CONCATENATED-STREAM",
+        .echo => "ECHO-STREAM",
+        .console, .pretty => "STREAM",
+    };
 }
 
 /// A string with no fill pointer and no adjustability is a simple string.
@@ -675,6 +720,9 @@ fn putDeftypeFn(p: *anyopaque, args: []const Value) Error!Value {
 fn coerceFn(p: *anyopaque, args: []const Value) Error!Value {
     const ev = evaluator(p);
     if (args.len != 2) return Error.WrongArgCount;
+    if (instances.isInstance(args[1]) and try instances.isClassObject(ev, args[1])) {
+        return coerceFn(p, &.{ args[0], instances.classNameOf(args[1]) });
+    }
     const spec = args[1];
     // Already of the type asked for, so nothing to do.
     if (typep(ev, args[0], spec) catch false) return args[0];
@@ -704,9 +752,18 @@ fn coerceFn(p: *anyopaque, args: []const Value) Error!Value {
         return callNamed(ev, "FLOAT", &.{ args[0], try ev.heap.allocDoubleFloat(0) });
     }
     if (std.mem.eql(u8, name, "COMPLEX")) return coerceComplex(ev, args[0], spec);
-    if (std.mem.eql(u8, name, "FUNCTION")) return callNamed(ev, "SYMBOL-FUNCTION", &.{args[0]});
+    if (std.mem.eql(u8, name, "FUNCTION")) {
+        if (isLambdaExpression(ev, args[0])) return callNamed(ev, "COMPILE", &.{ value.NIL, args[0] });
+        return callNamed(ev, "SYMBOL-FUNCTION", &.{args[0]});
+    }
     if (std.mem.eql(u8, name, "T")) return args[0];
     return Error.TypeError;
+}
+
+fn isLambdaExpression(ev: *Evaluator, v: Value) bool {
+    if (!v.isCons()) return false;
+    const head = heap.car(v);
+    return head.isSymbol() and head.equalsRaw(ev.interner.intern("LAMBDA") catch return false);
 }
 
 /// A complex whose part type upgrades to a float type has both parts

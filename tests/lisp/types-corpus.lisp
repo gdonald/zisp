@@ -166,3 +166,47 @@
 
 (null (check-type 5 integer))
 (not (null (nth-value 1 (ignore-errors (check-type 5 string)))))
+
+;; --- type-of and class-of ---
+
+(eq (type-of 0) 'bit)
+(equal (type-of 7) (list 'integer 0 most-positive-fixnum))
+(equal (type-of (1+ most-positive-fixnum)) (list 'integer (list most-positive-fixnum)))
+(eq (type-of -3) 'fixnum)
+(eq (type-of (- (expt 2 70))) 'bignum)
+(subtypep (type-of (expt 2 70)) 'unsigned-byte)
+(eq (type-of (make-broadcast-stream)) 'broadcast-stream)
+(eq (type-of (make-concatenated-stream)) 'concatenated-stream)
+(eq (type-of (make-synonym-stream '*standard-output*)) 'synonym-stream)
+(eq (type-of (make-two-way-stream *standard-input* *standard-output*)) 'two-way-stream)
+(eq (type-of (make-echo-stream *standard-input* *standard-output*)) 'echo-stream)
+(eq (type-of (make-string-output-stream)) 'string-stream)
+(eq (type-of #\a) 'standard-char)
+(eq (type-of (code-char 200)) 'base-char)
+(eq (type-of (code-char 955)) 'extended-char)
+(eq (type-of #'car) 'compiled-function)
+(equal (type-of (make-string 2 :element-type 'base-char)) '(simple-array base-char (2)))
+(equal (type-of (make-array '(2 3))) '(simple-array t (2 3)))
+(equal (type-of (make-array 3 :fill-pointer 1)) '(array t (3)))
+(equal (type-of (make-array 2 :element-type '(unsigned-byte 8))) '(simple-array (unsigned-byte 8) (2)))
+(eq (class-of (make-broadcast-stream)) (find-class 'broadcast-stream))
+(eq (class-of (make-echo-stream *standard-input* *standard-output*)) (find-class 'echo-stream))
+(typep (make-condition 'simple-error) 'atom)
+(progn (defclass corpus-plain () ()) (typep (make-instance 'corpus-plain) 'atom))
+
+;; --- coerce to a class and to a function ---
+
+(equalp (coerce '(1 0) (find-class 'vector)) #(1 0))
+(= (funcall (coerce '(lambda () 10) 'function)) 10)
+
+;; --- deftype bodies run in a block named by the type ---
+
+(progn (deftype corpus-early-exit () "Integers." (return-from corpus-early-exit 'integer))
+       (and (subtypep 'corpus-early-exit 'integer) (subtypep 'integer 'corpus-early-exit)))
+
+;; --- complex types compare by their part types ---
+
+(equal (multiple-value-list (subtypep '(complex single-float) '(complex (float 0.0 1.0)))) '(nil t))
+(equal (multiple-value-list (subtypep '(complex single-float) '(complex float))) '(t t))
+(equal (multiple-value-list (subtypep '(complex (float 0.0 2.0)) '(complex (float 0.0 1.0)))) '(t t))
+(equal (multiple-value-list (subtypep '(complex integer) '(complex single-float))) '(nil t))

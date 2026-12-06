@@ -1059,8 +1059,23 @@ of OBJECTS, the only objects the answer could turn on."
             (t (return-from %decide-by-objects (values nil t)))))
         (if unknown (values nil nil) (values t t)))))
 
+(defun %complex-with-part-p (type)
+  (and (consp type) (eq (car type) 'complex) (consp (cdr type)) (not (%wild-p (cadr type)))))
+
+;; Two complex types compare by their part types, as the standard has it,
+;; rather than by the complexes each holds.
+(defun %complex-subtypep (part-1 part-2)
+  (if (equal (upgraded-complex-part-type part-1) (upgraded-complex-part-type part-2))
+      (values t t)
+      (multiple-value-bind (sub certain) (subtypep part-1 part-2)
+        (cond (sub (values t t))
+              (certain (values nil t))
+              (t (values nil nil))))))
+
 (defun subtypep (type-1 type-2 &optional environment)
   (declare (ignore environment))
+  (when (and (%complex-with-part-p type-1) (%complex-with-part-p type-2))
+    (return-from subtypep (%complex-subtypep (cadr type-1) (cadr type-2))))
   (let* ((a (%parse type-1))
          (b (%parse type-2))
          (possible (%ct-and (cdr a) (%ct-not (car b)))))

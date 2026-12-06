@@ -756,7 +756,7 @@ Every test the suite's own driver runs passes, interpreted and compiled. The per
   - [x] 11.4.3. `eval-and-compile/`: 0 failures, including `compile-file` and `load` of the files it writes, `macroexpand` environments and `define-compiler-macro`
   - [x] 11.4.4. `data-and-control-flow/`: 0 failures
   - [x] 11.4.5. `environment/`: 0 failures, including `describe`, `inspect`, `time`, `room`, `ed`, `dribble`, `apropos` and the `decode-universal-time` family
-- [ ] 11.5. Data types
+- [x] 11.5. Data types
   - [x] 11.5.1. `cons/`: 0 failures
   - [x] 11.5.2. `sequences/`: 0 failures
   - [x] 11.5.3. `arrays/`: 0 failures, including displaced, adjustable and fill-pointer arrays of every specialized element type
@@ -765,7 +765,7 @@ Every test the suite's own driver runs passes, interpreted and compiled. The per
   - [x] 11.5.6. `hash-tables/`: 0 failures
   - [x] 11.5.7. `numbers/`: 0 failures, including float printing and reading round trips, `rational` and `rationalize`, and the irrational functions on complex arguments and branch cuts
   - [x] 11.5.8. `structures/`: 0 failures
-  - [ ] 11.5.9. `types-and-classes/`: 0 failures
+  - [x] 11.5.9. `types-and-classes/`: 0 failures
 - [ ] 11.6. Files and streams
   - [ ] 11.6.1. `pathnames/`: 0 failures
   - [ ] 11.6.2. `files/`: 0 failures

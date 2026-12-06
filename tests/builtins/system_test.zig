@@ -403,6 +403,16 @@ test "truename resolves an existing file to an absolute pathname" {
     try testing.expect(std.mem.endsWith(u8, resolved, "build.zig"));
 }
 
+test "truename names a directory with a trailing slash" {
+    const fx = try newFx();
+    defer fx.deinit(testing.allocator);
+    const resolved = try namestringOf(fx, "(truename \"tests\")");
+    try testing.expect(std.mem.startsWith(u8, resolved, "/"));
+    try testing.expect(std.mem.endsWith(u8, resolved, "/tests/"));
+    const slashed = try namestringOf(fx, "(truename \"tests/\")");
+    try testing.expectEqualStrings(resolved, slashed);
+}
+
 test "truename on a missing file is a file error" {
     const fx = try newFx();
     defer fx.deinit(testing.allocator);

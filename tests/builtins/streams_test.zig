@@ -311,6 +311,20 @@ test "if-exists :error signals and nil returns nil" {
 
 // --- the if-does-not-exist matrix ---
 
+test "a missing file opens for probing as nil" {
+    const fx = try newFx();
+    defer fx.deinit(testing.allocator);
+    try fx.expectNil(try fx.fill("(open \"{s}\" :direction :probe)", "missing.txt"));
+}
+
+test "a missing file opened to append or overwrite is an error" {
+    const fx = try newFx();
+    defer fx.deinit(testing.allocator);
+    try fx.expectErr(Error.FileError, try fx.fill("(open \"{s}\" :direction :output :if-exists :append)", "missing.txt"));
+    try fx.expectErr(Error.FileError, try fx.fill("(open \"{s}\" :direction :io :if-exists :overwrite)", "missing.txt"));
+    try fx.expectT(try fx.fill("(streamp (open \"{s}\" :direction :output :if-exists :supersede))", "made.txt"));
+}
+
 test "if-does-not-exist :create makes the file" {
     const fx = try newFx();
     defer fx.deinit(testing.allocator);
