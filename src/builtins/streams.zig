@@ -16,6 +16,9 @@ const eval_mod = @import("../eval/eval.zig");
 const function = @import("../eval/function.zig");
 const pathnames = @import("pathnames.zig");
 const fs = @import("fs.zig");
+const bignum = @import("../runtime/bignum.zig");
+const readtables = @import("readtables.zig");
+const readtable = @import("../reader/readtable.zig");
 
 const Value = value.Value;
 const Evaluator = eval_mod.Evaluator;
@@ -28,7 +31,7 @@ fn evaluator(p: *anyopaque) *Evaluator {
 
 pub fn registerStreams(ev: *Evaluator) !void {
     if (fs.available) {
-        _ = try ev.defineNative("OPEN", &openFn);
+        _ = try ev.defineNative("%OPEN", &openFn);
         _ = try ev.defineNative("FILE-LENGTH", &fileLengthFn);
     }
     _ = try ev.defineNative("CLOSE", &closeFn);
@@ -48,6 +51,7 @@ pub fn registerStreams(ev: *Evaluator) !void {
     _ = try ev.defineNative("READ-BYTE", &readByteFn);
     _ = try ev.defineNative("WRITE-BYTE", &writeByteFn);
     _ = try ev.defineNative("MAKE-STRING-INPUT-STREAM", &makeStringInputStreamFn);
+    _ = try ev.defineNative("%STRING-INPUT-CONSUMED", &stringInputConsumedFn);
     _ = try ev.defineNative("MAKE-TWO-WAY-STREAM", &makeTwoWayStreamFn);
     _ = try ev.defineNative("TWO-WAY-STREAM-INPUT-STREAM", twoWaySideFn(.input));
     _ = try ev.defineNative("TWO-WAY-STREAM-OUTPUT-STREAM", twoWaySideFn(.output));
@@ -92,6 +96,52 @@ fn keywordIs(ev: *Evaluator, v: Value, name: []const u8) Error!bool {
     return v.equalsRaw(try ev.interner.internKeyword(name));
 }
 
+/// The value of each keyword argument in `names`, the leftmost of each
+/// counting. An odd count, or another keyword without a true
+/// `:allow-other-keys`, is a program error.
+fn keywordArgs(comptime names: []const []const u8, ev: *Evaluator, args: []const Value) Error![names.len]?Value {
+    if (args.len % 2 != 0) return Error.ProgramError;
+    var found: [names.len]?Value = @splat(null);
+    var allow_other: ?bool = null;
+    var unknown = false;
+    var i: usize = 0;
+    while (i < args.len) : (i += 2) {
+        if (try keywordIs(ev, args[i], "ALLOW-OTHER-KEYS")) {
+            if (allow_other == null) allow_other = !args[i + 1].equalsRaw(value.NIL);
+            continue;
+        }
+        for (names, 0..) |name, n| {
+            if (try keywordIs(ev, args[i], name)) {
+                if (found[n] == null) found[n] = args[i + 1];
+                break;
+            }
+        } else unknown = true;
+    }
+    if (unknown and allow_other != true) return Error.ProgramError;
+    return found;
+}
+
+const Bounds = struct { start: usize, end: usize };
+
+/// A `start` and `end` within a sequence of `length` elements. A missing
+/// or NIL end is the length.
+fn boundsOf(ev: *Evaluator, start: ?Value, end: ?Value, length: usize) Error!Bounds {
+    const from: usize = if (start) |given| blk: {
+        if (!given.isFixnum() or given.toFixnum() < 0 or given.toFixnum() > length) {
+            return ev.typeMismatch(given, "UNSIGNED-BYTE");
+        }
+        break :blk @intCast(given.toFixnum());
+    } else 0;
+    const to: usize = if (end != null and !end.?.equalsRaw(value.NIL)) blk: {
+        const given = end.?;
+        if (!given.isFixnum() or given.toFixnum() < from or given.toFixnum() > length) {
+            return ev.typeMismatch(given, "UNSIGNED-BYTE");
+        }
+        break :blk @intCast(given.toFixnum());
+    } else length;
+    return .{ .start = from, .end = to };
+}
+
 // --- the standard stream variables ---
 
 fn bindStandardStreams(ev: *Evaluator) !void {
@@ -120,6 +170,7 @@ pub fn emptyStream(kind: heap.StreamKind, direction: heap.StreamDirection) Strea
         .kind = kind,
         .direction = direction,
         .element = .character,
+        .byte_bits = 8,
         .external_format = .utf8,
         .is_open = true,
         .path = value.NIL,
@@ -175,6 +226,16 @@ fn sideOf(s: *Stream, side: Side) *Stream {
     }
 }
 
+fn designatorMismatch(ev: *Evaluator, v: Value) Error {
+    ev.error_datum = v;
+    ev.error_expected = try ev.heap.list(&.{
+        try ev.interner.intern("OR"),
+        try ev.interner.intern("STREAM"),
+        try ev.interner.intern("BOOLEAN"),
+    });
+    return Error.TypeError;
+}
+
 fn designated(ev: *Evaluator, given: ?Value, side: Side) Error!*Stream {
     const v = given orelse value.NIL;
     if (heap.isStream(v)) return heap.asStream(v);
@@ -183,15 +244,15 @@ fn designated(ev: *Evaluator, given: ?Value, side: Side) Error!*Stream {
     else if (v.equalsRaw(value.NIL))
         (if (side == .input) "*STANDARD-INPUT*" else "*STANDARD-OUTPUT*")
     else
-        return Error.TypeError;
+        return designatorMismatch(ev, v);
     const sym = try ev.interner.intern(name);
     const bound = ev.env.lookupValue(sym) orelse return ev.unbound(sym, Error.UnboundVariable);
     if (!heap.isStream(bound)) return Error.TypeError;
     return heap.asStream(bound);
 }
 
-pub fn expectStream(v: Value) Error!*Stream {
-    if (!heap.isStream(v)) return Error.TypeError;
+pub fn expectStream(ev: *Evaluator, v: Value) Error!*Stream {
+    if (!heap.isStream(v)) return ev.typeMismatch(v, "STREAM");
     return heap.asStream(v);
 }
 
@@ -201,36 +262,61 @@ fn streampFn(p: *anyopaque, args: []const Value) Error!Value {
     return boolv(heap.isStream(args[0]));
 }
 
-fn directionFn(comptime side: enum { input, output }) function.NativeFn {
+fn directionFn(comptime side: Side) function.NativeFn {
     return struct {
         fn f(p: *anyopaque, args: []const Value) Error!Value {
-            _ = p;
+            const ev = evaluator(p);
             if (args.len != 1) return Error.WrongArgCount;
-            const s = try expectStream(args[0]);
+            var s = try expectStream(ev, args[0]);
+            while (s.kind == .synonym) s = try synonymTarget(ev, s);
             return boolv(switch (side) {
-                .input => s.direction == .input or s.direction == .io,
-                .output => s.direction == .output or s.direction == .io,
+                .input => isInput(s),
+                .output => isOutput(s),
             });
         }
     }.f;
 }
 
 fn openStreamPFn(p: *anyopaque, args: []const Value) Error!Value {
-    _ = p;
+    const ev = evaluator(p);
     if (args.len != 1) return Error.WrongArgCount;
-    return boolv((try expectStream(args[0])).is_open);
+    return boolv((try expectStream(ev, args[0])).is_open);
 }
 
 fn streamElementTypeFn(p: *anyopaque, args: []const Value) Error!Value {
     const ev = evaluator(p);
     if (args.len != 1) return Error.WrongArgCount;
-    const s = try expectStream(args[0]);
-    return switch (s.element) {
-        .character => ev.interner.intern("CHARACTER"),
-        .base_char => ev.interner.intern("BASE-CHAR"),
-        .unsigned_byte_8 => byteType(ev, "UNSIGNED-BYTE", 8),
-        .signed_byte_16 => byteType(ev, "SIGNED-BYTE", 16),
+    return streamElementType(ev, try expectStream(ev, args[0]));
+}
+
+/// A two-way or echo stream has its input stream's element type, a
+/// concatenated stream its first stream's, and a broadcast stream its
+/// last stream's, or T when there are none.
+fn streamElementType(ev: *Evaluator, s: *Stream) Error!Value {
+    return switch (s.kind) {
+        .two_way, .echo => streamElementType(ev, heap.asStream(s.source)),
+        .synonym => streamElementType(ev, try synonymTarget(ev, s)),
+        .concatenated => if (s.target.isCons()) streamElementType(ev, heap.asStream(heap.car(s.target))) else value.T,
+        .broadcast => if (lastStream(s)) |last| streamElementType(ev, last) else value.T,
+        else => switch (s.element) {
+            .character => ev.interner.intern("CHARACTER"),
+            .base_char => ev.interner.intern("BASE-CHAR"),
+            .unsigned_byte, .signed_byte => elementType(ev, s),
+        },
     };
+}
+
+/// The last of a broadcast stream's streams, which answers the questions
+/// about position and format put to it.
+fn lastStream(s: *const Stream) ?*Stream {
+    var rest = s.target;
+    var last: ?*Stream = null;
+    while (rest.isCons()) : (rest = heap.cdr(rest)) last = heap.asStream(heap.car(rest));
+    return last;
+}
+
+fn elementType(ev: *Evaluator, s: *const Stream) Error!Value {
+    return byteType(ev, if (s.element == .signed_byte) "SIGNED-BYTE" else "UNSIGNED-BYTE", s.byte_bits);
 }
 
 fn byteType(ev: *Evaluator, name: []const u8, bits: i64) Error!Value {
@@ -241,7 +327,7 @@ fn byteType(ev: *Evaluator, name: []const u8, bits: i64) Error!Value {
 
 const OpenOptions = struct {
     direction: heap.StreamDirection = .input,
-    element: heap.StreamElement = .character,
+    element: Element = .{},
     external_format: heap.ExternalFormat = .utf8,
     /// Null means the caller did not say, and the default depends on the
     /// direction: input errors, output creates.
@@ -249,23 +335,28 @@ const OpenOptions = struct {
     if_does_not_exist: ?Value = null,
 };
 
+/// A keyword given twice takes its first value, and the later ones go
+/// unchecked.
 fn parseOpenOptions(ev: *Evaluator, args: []const Value) Error!OpenOptions {
     if (args.len % 2 != 0) return Error.WrongArgCount;
+    const names = [_][]const u8{ "DIRECTION", "ELEMENT-TYPE", "EXTERNAL-FORMAT", "IF-EXISTS", "IF-DOES-NOT-EXIST" };
+    var seen: [names.len]bool = @splat(false);
     var options = OpenOptions{};
     var i: usize = 0;
     while (i < args.len) : (i += 2) {
         const v = args[i + 1];
-        if (try keywordIs(ev, args[i], "DIRECTION")) {
-            options.direction = try directionOf(ev, v);
-        } else if (try keywordIs(ev, args[i], "ELEMENT-TYPE")) {
-            options.element = try elementOf(ev, v);
-        } else if (try keywordIs(ev, args[i], "EXTERNAL-FORMAT")) {
-            options.external_format = try formatOf(ev, v);
-        } else if (try keywordIs(ev, args[i], "IF-EXISTS")) {
-            options.if_exists = try checkedIfExists(ev, v);
-        } else if (try keywordIs(ev, args[i], "IF-DOES-NOT-EXIST")) {
-            options.if_does_not_exist = try checkedIfMissing(ev, v);
+        const index = for (names, 0..) |name, n| {
+            if (try keywordIs(ev, args[i], name)) break n;
         } else return Error.ProgramError;
+        if (seen[index]) continue;
+        seen[index] = true;
+        switch (index) {
+            0 => options.direction = try directionOf(ev, v),
+            1 => options.element = try elementOf(ev, v),
+            2 => options.external_format = try formatOf(ev, v),
+            3 => options.if_exists = try checkedIfExists(ev, v),
+            else => options.if_does_not_exist = try checkedIfMissing(ev, v),
+        }
     }
     return options;
 }
@@ -297,24 +388,32 @@ fn directionOf(ev: *Evaluator, v: Value) Error!heap.StreamDirection {
     return Error.TypeError;
 }
 
-fn elementOf(ev: *Evaluator, v: Value) Error!heap.StreamElement {
-    _ = ev;
+const Element = struct { kind: heap.StreamElement = .character, bits: u16 = 8 };
+
+/// The widest integer element a stream takes.
+const max_byte_bits = 4096;
+
+/// `character`, `base-char` or `:default`, or an `(unsigned-byte n)` or
+/// `(signed-byte n)` that `open` has already upgraded the caller's type to.
+fn elementOf(ev: *Evaluator, v: Value) Error!Element {
     if (v.isSymbol()) {
         const n = symbol_mod.symbol(v).name;
-        if (std.mem.eql(u8, n, "CHARACTER") or std.mem.eql(u8, n, "BASE-CHAR")) return .character;
-        if (std.mem.eql(u8, n, "DEFAULT")) return .character;
-        return Error.TypeError;
+        if (std.mem.eql(u8, n, "CHARACTER") or std.mem.eql(u8, n, "BASE-CHAR")) return .{};
+        if (std.mem.eql(u8, n, "DEFAULT")) return .{};
+        return ev.typeMismatch(v, "TYPE-SPECIFIER");
     }
     if (v.isCons() and heap.car(v).isSymbol()) {
         const head = symbol_mod.symbol(heap.car(v)).name;
         const rest = heap.cdr(v);
-        if (rest.isCons() and heap.car(rest).isFixnum()) {
+        if (rest.isCons() and heap.car(rest).isFixnum() and heap.cdr(rest).equalsRaw(value.NIL)) {
             const bits = heap.car(rest).toFixnum();
-            if (std.mem.eql(u8, head, "UNSIGNED-BYTE") and bits == 8) return .unsigned_byte_8;
-            if (std.mem.eql(u8, head, "SIGNED-BYTE") and bits == 16) return .signed_byte_16;
+            if (bits >= 1 and bits <= max_byte_bits) {
+                if (std.mem.eql(u8, head, "UNSIGNED-BYTE")) return .{ .kind = .unsigned_byte, .bits = @intCast(bits) };
+                if (std.mem.eql(u8, head, "SIGNED-BYTE")) return .{ .kind = .signed_byte, .bits = @intCast(bits) };
+            }
         }
     }
-    return Error.TypeError;
+    return ev.typeMismatch(v, "TYPE-SPECIFIER");
 }
 
 fn formatOf(ev: *Evaluator, v: Value) Error!heap.ExternalFormat {
@@ -353,11 +452,16 @@ fn openFn(p: *anyopaque, args: []const Value) Error!Value {
     }
 
     var stream = emptyStream(.file, options.direction);
-    stream.element = options.element;
+    stream.element = options.element.kind;
+    stream.byte_bits = options.element.bits;
     stream.external_format = options.external_format;
     stream.path = held.items()[0];
     stream.input = existing orelse &.{};
     if (options.direction == .probe) {
+        if (existing == null) {
+            const io = ev.io orelse return Error.FileError;
+            try fs.writeFile(io, path, "");
+        }
         stream.is_open = false;
         return ev.heap.allocStream(stream);
     }
@@ -421,7 +525,7 @@ fn prepareOutput(
 fn closeFn(p: *anyopaque, args: []const Value) Error!Value {
     const ev = evaluator(p);
     if (args.len < 1) return Error.WrongArgCount;
-    const s = try expectStream(args[0]);
+    const s = try expectStream(ev, args[0]);
     if (!s.is_open) return value.NIL;
     s.is_open = false;
     if (!fs.available or s.kind != .file) return value.T;
@@ -456,6 +560,9 @@ fn flushStreamFn(p: *anyopaque, args: []const Value) Error!Value {
         const out = ev.out orelse return Error.NoOutputStream;
         out.flush() catch return Error.WriteFailed;
     }
+    if (fs.available and s.kind == .file and s.is_open and writes(s)) {
+        try writeBack(ev, Value.fromHeapAddr(@intFromPtr(s)));
+    }
     return value.NIL;
 }
 
@@ -476,13 +583,25 @@ fn isOutput(s: *Stream) bool {
     return s.direction == .output or s.direction == .io or s.kind == .console;
 }
 
+/// A stream that reads, or one that writes, as a composite stream's part.
+fn expectDirection(ev: *Evaluator, v: Value, side: Side) Error!void {
+    const s = try expectStream(ev, v);
+    if (if (side == .input) isInput(s) else isOutput(s)) return;
+    ev.error_datum = v;
+    ev.error_expected = try ev.heap.list(&.{
+        try ev.interner.intern("SATISFIES"),
+        try ev.interner.intern(if (side == .input) "INPUT-STREAM-P" else "OUTPUT-STREAM-P"),
+    });
+    return Error.TypeError;
+}
+
 /// `(make-two-way-stream input output)`: reads come from INPUT and
 /// writes go to OUTPUT.
 fn makeTwoWayStreamFn(p: *anyopaque, args: []const Value) Error!Value {
     const ev = evaluator(p);
     if (args.len != 2) return Error.WrongArgCount;
-    if (!heap.isStream(args[0]) or !isInput(heap.asStream(args[0]))) return ev.typeMismatch(args[0], "STREAM");
-    if (!heap.isStream(args[1]) or !isOutput(heap.asStream(args[1]))) return ev.typeMismatch(args[1], "STREAM");
+    try expectDirection(ev, args[0], .input);
+    try expectDirection(ev, args[1], .output);
     var stream = emptyStream(.two_way, .io);
     stream.source = args[0];
     stream.target = args[1];
@@ -508,7 +627,7 @@ fn twoWaySideFn(comptime side: Side) function.NativeFn {
 fn makeBroadcastStreamFn(p: *anyopaque, args: []const Value) Error!Value {
     const ev = evaluator(p);
     for (args) |arg| {
-        if (!heap.isStream(arg) or !isOutput(heap.asStream(arg))) return ev.typeMismatch(arg, "STREAM");
+        try expectDirection(ev, arg, .output);
     }
     var held = ev.heap.protect();
     defer held.close();
@@ -534,7 +653,7 @@ fn makeSynonymStreamFn(p: *anyopaque, args: []const Value) Error!Value {
 fn makeConcatenatedStreamFn(p: *anyopaque, args: []const Value) Error!Value {
     const ev = evaluator(p);
     for (args) |arg| {
-        if (!heap.isStream(arg) or !isInput(heap.asStream(arg))) return ev.typeMismatch(arg, "STREAM");
+        try expectDirection(ev, arg, .input);
     }
     var held = ev.heap.protect();
     defer held.close();
@@ -548,8 +667,8 @@ fn makeConcatenatedStreamFn(p: *anyopaque, args: []const Value) Error!Value {
 fn makeEchoStreamFn(p: *anyopaque, args: []const Value) Error!Value {
     const ev = evaluator(p);
     if (args.len != 2) return Error.WrongArgCount;
-    if (!heap.isStream(args[0]) or !isInput(heap.asStream(args[0]))) return ev.typeMismatch(args[0], "STREAM");
-    if (!heap.isStream(args[1]) or !isOutput(heap.asStream(args[1]))) return ev.typeMismatch(args[1], "STREAM");
+    try expectDirection(ev, args[0], .input);
+    try expectDirection(ev, args[1], .output);
     var stream = emptyStream(.echo, .io);
     stream.source = args[0];
     stream.target = args[1];
@@ -572,15 +691,15 @@ fn componentFn(comptime kind: heap.StreamKind, comptime part: enum { source, tar
 fn streamExternalFormatFn(p: *anyopaque, args: []const Value) Error!Value {
     const ev = evaluator(p);
     if (args.len != 1) return Error.WrongArgCount;
-    const s = try expectStream(args[0]);
+    const s = try answering(ev, try expectStream(ev, args[0])) orelse return ev.interner.internKeyword("DEFAULT");
     return ev.interner.internKeyword(if (s.external_format == .latin1) "LATIN-1" else "UTF-8");
 }
 
 /// Only the terminal is interactive.
 fn interactiveStreamPFn(p: *anyopaque, args: []const Value) Error!Value {
-    _ = p;
+    const ev = evaluator(p);
     if (args.len != 1) return Error.WrongArgCount;
-    const s = try expectStream(args[0]);
+    const s = try expectStream(ev, args[0]);
     return boolv(sideOf(s, .input).kind == .console);
 }
 
@@ -602,7 +721,7 @@ fn clearInputFn(p: *anyopaque, args: []const Value) Error!Value {
 fn fileStringLengthFn(p: *anyopaque, args: []const Value) Error!Value {
     const ev = evaluator(p);
     if (args.len != 2) return Error.WrongArgCount;
-    const s = try expectStream(args[0]);
+    const s = try answering(ev, try expectStream(ev, args[0])) orelse return Value.fromFixnum(1);
     const latin1 = s.external_format == .latin1;
     var bytes: usize = 0;
     if (args[1].tag() == .char) {
@@ -690,44 +809,153 @@ pub const EofBehavior = struct {
     }
 };
 
+/// A file stream opened for both reading and writing reads what it has
+/// written: its reads go through the write buffer at the write position.
+fn sharesBuffer(s: *const Stream) bool {
+    return s.kind == .file and s.direction == .io;
+}
+
+fn syncRead(s: *Stream) void {
+    if (!sharesBuffer(s)) return;
+    s.input = s.output.items;
+    s.position = s.write_position;
+}
+
+fn syncWrite(s: *Stream) void {
+    if (sharesBuffer(s)) s.write_position = s.position;
+}
+
+/// The stream a synonym stream's symbol holds now.
+fn synonymTarget(ev: *Evaluator, s: *Stream) Error!*Stream {
+    const held = ev.env.lookupValue(s.target) orelse return ev.unbound(s.target, Error.UnboundVariable);
+    if (!heap.isStream(held)) return ev.typeMismatch(held, "STREAM");
+    return heap.asStream(held);
+}
+
+/// The next character of a stream of any kind, null at the end. An echo
+/// stream writes what it reads to its output, except a character that
+/// `unread-char` handed back to it.
+fn readChar(ev: *Evaluator, s: *Stream) Error!?u21 {
+    switch (s.kind) {
+        .echo => {
+            if (s.pending) |c| {
+                s.pending = null;
+                return c;
+            }
+            const c = try readChar(ev, heap.asStream(s.source)) orelse return null;
+            try emit(ev, heap.asStream(s.target), c);
+            return c;
+        },
+        .two_way => return readChar(ev, heap.asStream(s.source)),
+        .synonym => return readChar(ev, try synonymTarget(ev, s)),
+        .concatenated => {
+            if (s.pending) |c| {
+                s.pending = null;
+                return c;
+            }
+            while (s.target.isCons()) : (s.target = heap.cdr(s.target)) {
+                if (try readChar(ev, heap.asStream(heap.car(s.target)))) |c| return c;
+            }
+            return null;
+        },
+        else => {
+            syncRead(s);
+            defer syncWrite(s);
+            return nextChar(s);
+        },
+    }
+}
+
+/// The character `readChar` would return next, left unread.
+fn peekChar(ev: *Evaluator, s: *Stream) Error!?u21 {
+    switch (s.kind) {
+        .echo => return s.pending orelse peekChar(ev, heap.asStream(s.source)),
+        .two_way => return peekChar(ev, heap.asStream(s.source)),
+        .synonym => return peekChar(ev, try synonymTarget(ev, s)),
+        .concatenated => {
+            if (s.pending) |c| return c;
+            while (s.target.isCons()) : (s.target = heap.cdr(s.target)) {
+                if (try peekChar(ev, heap.asStream(heap.car(s.target)))) |c| return c;
+            }
+            return null;
+        },
+        else => {
+            syncRead(s);
+            const before = s.position;
+            const pending = s.pending;
+            defer {
+                s.position = before;
+                s.pending = pending;
+            }
+            return nextChar(s);
+        },
+    }
+}
+
+/// Whitespace in the current readtable.
+fn isWhitespace(c: u21) bool {
+    return switch (c) {
+        '\t', '\n', 0x0B, 0x0C, '\r', ' ' => true,
+        else => false,
+    };
+}
+
+fn whitespaceIn(ev: *Evaluator, c: u21) bool {
+    const rt = readtables.active(ev) orelse return isWhitespace(c);
+    return readtable.syntaxOf(rt.table, c) == .whitespace;
+}
+
+/// The stream a reading function was given, checked for reading.
+fn inputArgument(ev: *Evaluator, args: []const Value, at: usize) Error!*Stream {
+    const s = try designated(ev, if (args.len > at) args[at] else null, .input);
+    try expectInput(s);
+    return s;
+}
+
 fn readCharFn(p: *anyopaque, args: []const Value) Error!Value {
     const ev = evaluator(p);
-    const s = try streamOf(ev, if (args.len > 0) args[0] else null, .input);
-    try expectInput(s);
     const eof = try EofBehavior.parse(args, 1);
-    const c = nextChar(s) orelse return eof.result(ev, s);
+    const s = try inputArgument(ev, args, 0);
+    const c = try readChar(ev, s) orelse return eof.result(ev, s);
     return Value.fromChar(c);
 }
 
+/// `(peek-char &optional peek-type stream eof-error-p eof-value
+/// recursive-p)`: NIL peeks at the next character, T at the next that is
+/// not whitespace, and a character at the next that is that character.
+/// The characters passed over are read.
 fn peekCharFn(p: *anyopaque, args: []const Value) Error!Value {
     const ev = evaluator(p);
-    // The first argument is a peek type, which selects which character to
-    // stop at; only the default "next character" form is supported.
-    if (args.len > 0 and !args[0].equalsRaw(value.NIL)) {
-        if (!args[0].equalsRaw(value.T)) return Error.TypeError;
-    }
-    const s = try streamOf(ev, if (args.len > 1) args[1] else null, .input);
-    try expectInput(s);
     const eof = try EofBehavior.parse(args, 2);
-    const skip_whitespace = args.len > 0 and args[0].equalsRaw(value.T);
-
+    const peek_type = if (args.len > 0) args[0] else value.NIL;
+    const wanted: ?u21 = if (peek_type.tag() == .char) peek_type.toChar() else null;
+    if (wanted == null and !peek_type.equalsRaw(value.NIL) and !peek_type.equalsRaw(value.T)) {
+        ev.error_datum = peek_type;
+        ev.error_expected = try ev.heap.list(&.{
+            try ev.interner.intern("OR"),
+            try ev.interner.intern("BOOLEAN"),
+            try ev.interner.intern("CHARACTER"),
+        });
+        return Error.TypeError;
+    }
+    const s = try inputArgument(ev, args, 1);
     while (true) {
-        const before = s.position;
-        const pending = s.pending;
-        const c = nextChar(s) orelse return eof.result(ev, s);
-        if (skip_whitespace and (c == ' ' or c == '\n' or c == '\t' or c == '\r')) continue;
-        s.position = before;
-        s.pending = pending;
-        return Value.fromChar(c);
+        const c = try peekChar(ev, s) orelse return eof.result(ev, s);
+        const found = if (wanted) |w| c == w else peek_type.equalsRaw(value.NIL) or !whitespaceIn(ev, c);
+        if (found) return Value.fromChar(c);
+        _ = try readChar(ev, s);
     }
 }
 
 fn unreadCharFn(p: *anyopaque, args: []const Value) Error!Value {
     const ev = evaluator(p);
     if (args.len < 1 or args.len > 2) return Error.WrongArgCount;
-    if (args[0].tag() != .char) return Error.TypeError;
-    const s = try streamOf(ev, if (args.len == 2) args[1] else null, .input);
-    try expectInput(s);
+    if (args[0].tag() != .char) return ev.typeMismatch(args[0], "CHARACTER");
+    const outer = try inputArgument(ev, args, 1);
+    // An echo stream keeps the character itself so that reading it again
+    // does not echo it twice, and a concatenated stream keeps it in case
+    // the stream it came from has run out.
+    const s = if (outer.kind == .echo or outer.kind == .concatenated) outer else sideOf(outer, .input);
     if (s.pending != null) return Error.ControlError;
     s.pending = args[0].toChar();
     return value.NIL;
@@ -814,14 +1042,13 @@ fn writeCharFn(p: *anyopaque, args: []const Value) Error!Value {
 
 fn readLineFn(p: *anyopaque, args: []const Value) Error!Value {
     const ev = evaluator(p);
-    const s = try streamOf(ev, if (args.len > 0) args[0] else null, .input);
-    try expectInput(s);
     const eof = try EofBehavior.parse(args, 1);
+    const s = try inputArgument(ev, args, 0);
 
     var codes: std.ArrayList(u32) = .empty;
     defer codes.deinit(ev.allocator);
     var saw_any = false;
-    while (nextChar(s)) |c| {
+    while (try readChar(ev, s)) |c| {
         saw_any = true;
         if (c == '\n') {
             return ev.setValues(&.{ try ev.heap.allocStringFromChars(codes.items), value.NIL });
@@ -836,15 +1063,20 @@ fn readLineFn(p: *anyopaque, args: []const Value) Error!Value {
     return ev.setValues(&.{ try ev.heap.allocStringFromChars(codes.items), value.T });
 }
 
+/// `(write-string string &optional stream &key start end)`, and
+/// `write-line`, which ends the text with a newline.
 fn writeStringFn(comptime newline: bool) function.NativeFn {
     return struct {
         fn f(p: *anyopaque, args: []const Value) Error!Value {
             const ev = evaluator(p);
             if (args.len < 1) return Error.WrongArgCount;
-            if (!heap.isString(args[0])) return Error.TypeError;
+            if (!heap.isString(args[0])) return ev.typeMismatch(args[0], "STRING");
+            const keys = try keywordArgs(&.{ "START", "END" }, ev, if (args.len > 2) args[2..] else &.{});
+            const text = heap.asString(args[0]).constSlice();
+            const span = try boundsOf(ev, keys[0], keys[1], text.len);
             const s = try streamOf(ev, if (args.len > 1) args[1] else null, .output);
             try expectOutput(s);
-            for (heap.asString(args[0]).constSlice()) |c| try emit(ev, s, @intCast(c));
+            for (heap.asString(args[0]).constSlice()[span.start..span.end]) |c| try emit(ev, s, @intCast(c));
             if (newline) try emit(ev, s, '\n');
             return args[0];
         }
@@ -855,46 +1087,106 @@ fn writeStringFn(comptime newline: bool) function.NativeFn {
 
 fn readByteFn(p: *anyopaque, args: []const Value) Error!Value {
     const ev = evaluator(p);
-    if (args.len < 1) return Error.WrongArgCount;
-    const s = try expectStream(args[0]);
-    try expectInput(s);
+    if (args.len < 1 or args.len > 3) return Error.WrongArgCount;
     const eof = try EofBehavior.parse(args, 1);
-    const width: usize = if (s.element == .signed_byte_16) 2 else 1;
-    if (s.position + width > s.input.len) return eof.result(ev, s);
+    const s = try expectStream(ev, args[0]);
+    try expectInput(s);
+    return try readElement(ev, s) orelse eof.result(ev, s);
+}
 
-    if (width == 1) {
-        const b = s.input[s.position];
-        s.position += 1;
-        return Value.fromFixnum(b);
+/// The next integer element of a binary stream of any kind, null at the
+/// end. An echo stream writes what it reads to its output.
+fn readElement(ev: *Evaluator, s: *Stream) Error!?Value {
+    switch (s.kind) {
+        .echo => {
+            // A bignum element allocates, which can move the echo stream.
+            var held = ev.heap.protect();
+            defer held.close();
+            try held.push(Value.fromHeapAddr(@intFromPtr(s)));
+            const element = try readElement(ev, heap.asStream(s.source)) orelse return null;
+            try held.push(element);
+            try writeElement(ev, heap.asStream(heap.asStream(held.items()[0]).target), element);
+            return held.items()[1];
+        },
+        .two_way => return readElement(ev, heap.asStream(s.source)),
+        .synonym => return readElement(ev, try synonymTarget(ev, s)),
+        .concatenated => {
+            while (s.target.isCons()) : (s.target = heap.cdr(s.target)) {
+                if (try readElement(ev, heap.asStream(heap.car(s.target)))) |element| return element;
+            }
+            return null;
+        },
+        else => {
+            if (s.element != .unsigned_byte and s.element != .signed_byte) {
+                return ev.typeMismatch(Value.fromHeapAddr(@intFromPtr(s)), "STREAM");
+            }
+            syncRead(s);
+            const width = elementWidth(s);
+            if (s.position + width > s.input.len) return null;
+            const bytes = s.input[s.position..][0..width];
+            s.position += width;
+            syncWrite(s);
+            return try decodeElement(ev, s, bytes);
+        },
     }
-    const low: u16 = s.input[s.position];
-    const high: u16 = s.input[s.position + 1];
-    s.position += 2;
-    return Value.fromFixnum(@as(i16, @bitCast(low | (high << 8))));
+}
+
+/// An integer element from its little-endian bytes.
+fn decodeElement(ev: *Evaluator, s: *const Stream, bytes: []const u8) Error!Value {
+    const signedness: std.builtin.Signedness = if (s.element == .signed_byte) .signed else .unsigned;
+    const limbs = try ev.heap.allocator.alloc(std.math.big.Limb, std.math.big.int.calcTwosCompLimbCount(s.byte_bits));
+    defer ev.heap.allocator.free(limbs);
+    var number = std.math.big.int.Mutable{ .limbs = limbs, .len = 1, .positive = true };
+    number.readTwosComplement(bytes, s.byte_bits, .little, signedness);
+    return bignum.normalize(ev.heap, number.toConst());
 }
 
 fn writeByteFn(p: *anyopaque, args: []const Value) Error!Value {
     const ev = evaluator(p);
     if (args.len != 2) return Error.WrongArgCount;
-    if (!args[0].isFixnum()) return Error.TypeError;
-    const s = try expectStream(args[1]);
+    const s = try expectStream(ev, args[1]);
     try expectOutput(s);
-    const n = args[0].toFixnum();
-    if (s.element == .signed_byte_16) {
-        if (n < std.math.minInt(i16) or n > std.math.maxInt(i16)) return Error.TypeError;
-        const bits: u16 = @bitCast(@as(i16, @intCast(n)));
-        try emitBytes(ev, s, &.{ @intCast(bits & 0xFF), @intCast(bits >> 8) });
-        return args[0];
-    }
-    if (n < 0 or n > 255) return Error.TypeError;
-    try emitBytes(ev, s, &.{@intCast(n)});
+    try writeElement(ev, s, args[0]);
     return args[0];
+}
+
+/// Write an integer element to a binary stream of any kind.
+fn writeElement(ev: *Evaluator, s: *Stream, element: Value) Error!void {
+    switch (s.kind) {
+        .two_way, .echo => return writeElement(ev, heap.asStream(s.target), element),
+        .synonym => return writeElement(ev, try synonymTarget(ev, s), element),
+        .broadcast => {
+            var rest = s.target;
+            while (rest.isCons()) : (rest = heap.cdr(rest)) {
+                try writeElement(ev, heap.asStream(heap.car(rest)), element);
+            }
+            return;
+        },
+        else => {},
+    }
+    if (s.element != .unsigned_byte and s.element != .signed_byte) {
+        return ev.typeMismatch(Value.fromHeapAddr(@intFromPtr(s)), "STREAM");
+    }
+    const signedness: std.builtin.Signedness = if (s.element == .signed_byte) .signed else .unsigned;
+    var scratch: bignum.Scratch = .{};
+    if (!bignum.isInteger(element) or !scratch.view(element).fitsInTwosComp(signedness, s.byte_bits)) {
+        ev.error_datum = element;
+        ev.error_expected = try elementType(ev, s);
+        return Error.TypeError;
+    }
+    const bytes = try ev.heap.allocator.alloc(u8, elementWidth(s));
+    defer ev.heap.allocator.free(bytes);
+    scratch.view(element).writeTwosComplement(bytes, .little);
+    try emitBytes(ev, s, bytes);
 }
 
 // --- positions ---
 
 fn elementWidth(s: *const Stream) usize {
-    return if (s.element == .signed_byte_16) 2 else 1;
+    return switch (s.element) {
+        .character, .base_char => 1,
+        .unsigned_byte, .signed_byte => (@as(usize, s.byte_bits) + 7) / 8,
+    };
 }
 
 fn writes(s: *const Stream) bool {
@@ -907,11 +1199,25 @@ fn byteLength(s: *const Stream) usize {
     return if (writes(s)) s.output.items.len else s.input.len;
 }
 
+/// The stream that answers for `s` about its length, position and
+/// format: a synonym stream's stream, a broadcast stream's last one, or
+/// null for a broadcast stream with none.
+fn answering(ev: *Evaluator, given: *Stream) Error!?*Stream {
+    var s = given;
+    while (true) {
+        switch (s.kind) {
+            .synonym => s = try synonymTarget(ev, s),
+            .broadcast => s = lastStream(s) orelse return null,
+            else => return s,
+        }
+    }
+}
+
 fn fileLengthFn(p: *anyopaque, args: []const Value) Error!Value {
-    _ = p;
+    const ev = evaluator(p);
     if (args.len != 1) return Error.WrongArgCount;
-    const s = try expectStream(args[0]);
-    if (s.kind != .file) return Error.TypeError;
+    const s = try answering(ev, try expectStream(ev, args[0])) orelse return Value.fromFixnum(0);
+    if (s.kind != .file) return ev.typeMismatch(args[0], "FILE-STREAM");
     return Value.fromFixnum(@intCast(byteLength(s) / elementWidth(s)));
 }
 
@@ -921,7 +1227,7 @@ fn fileLengthFn(p: *anyopaque, args: []const Value) Error!Value {
 fn filePositionFn(p: *anyopaque, args: []const Value) Error!Value {
     const ev = evaluator(p);
     if (args.len < 1 or args.len > 2) return Error.WrongArgCount;
-    const s = try expectStream(args[0]);
+    const s = try answering(ev, try expectStream(ev, args[0])) orelse return Value.fromFixnum(0);
     if (s.kind == .console or s.kind == .pretty) return value.NIL;
     const width = elementWidth(s);
     if (args.len == 1) {
@@ -956,25 +1262,40 @@ fn listenFn(p: *anyopaque, args: []const Value) Error!Value {
 
 // --- string streams ---
 
+/// `(make-string-input-stream string &optional start end)`.
 fn makeStringInputStreamFn(p: *anyopaque, args: []const Value) Error!Value {
     const ev = evaluator(p);
     if (args.len < 1 or args.len > 3) return Error.WrongArgCount;
-    if (!heap.isString(args[0])) return Error.TypeError;
+    if (!heap.isString(args[0])) return ev.typeMismatch(args[0], "STRING");
+    const chars = heap.asString(args[0]).constSlice();
+    const span = try boundsOf(ev, if (args.len > 1) args[1] else null, if (args.len > 2) args[2] else null, chars.len);
     var stream = emptyStream(.string, .input);
-    stream.input = try heap.stringUtf8Alloc(ev.heap.allocator, args[0]);
+    var bytes: std.ArrayList(u8) = .empty;
+    for (chars[span.start..span.end]) |c| {
+        var buf: [4]u8 = undefined;
+        const n = std.unicode.utf8Encode(@intCast(c), &buf) catch return Error.TypeError;
+        try bytes.appendSlice(ev.heap.allocator, buf[0..n]);
+    }
+    stream.input = try bytes.toOwnedSlice(ev.heap.allocator);
     return ev.heap.allocStream(stream);
+}
+
+/// How many characters have been read from a string input stream.
+fn stringInputConsumedFn(p: *anyopaque, args: []const Value) Error!Value {
+    const ev = evaluator(p);
+    if (args.len != 1) return Error.WrongArgCount;
+    const s = try expectStream(ev, args[0]);
+    var count = std.unicode.utf8CountCodepoints(s.input[0..s.position]) catch s.position;
+    if (s.pending != null) count -= 1;
+    return Value.fromFixnum(@intCast(count));
 }
 
 fn makeStringOutputStreamFn(p: *anyopaque, args: []const Value) Error!Value {
     const ev = evaluator(p);
-    if (args.len % 2 != 0) return Error.WrongArgCount;
+    const keys = try keywordArgs(&.{"ELEMENT-TYPE"}, ev, args);
     var stream = emptyStream(.string, .output);
-    var i: usize = 0;
-    while (i < args.len) : (i += 2) {
-        if (try keywordIs(ev, args[i], "ELEMENT-TYPE")) {
-            if (try arrays.elementTypeOf(ev, args[i + 1]) == .base_char) stream.element = .base_char;
-            break;
-        }
+    if (keys[0]) |element_type| {
+        if (try arrays.elementTypeOf(ev, element_type) == .base_char) stream.element = .base_char;
     }
     return ev.heap.allocStream(stream);
 }
@@ -993,7 +1314,7 @@ fn makeFillPointerOutputStreamFn(p: *anyopaque, args: []const Value) Error!Value
 fn getOutputStreamStringFn(p: *anyopaque, args: []const Value) Error!Value {
     const ev = evaluator(p);
     if (args.len != 1) return Error.WrongArgCount;
-    const s = try expectStream(args[0]);
+    const s = try expectStream(ev, args[0]);
     if (s.kind != .string) return Error.TypeError;
     const text = try ev.heap.allocString(s.output.items);
     heap.asString(text).base = s.element == .base_char;

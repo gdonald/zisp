@@ -181,8 +181,8 @@ pub const StreamKind = enum(u8) { file, string, console, pretty, two_way, broadc
 /// Which operations a stream allows.
 pub const StreamDirection = enum(u8) { input, output, io, probe };
 
-/// What a stream's elements are.
-pub const StreamElement = enum(u8) { character, unsigned_byte_8, signed_byte_16, base_char };
+/// What a stream's elements are. An integer element is `byte_bits` wide.
+pub const StreamElement = enum(u8) { character, unsigned_byte, signed_byte, base_char };
 
 /// How characters are encoded in a file stream's bytes.
 pub const ExternalFormat = enum(u8) { utf8, latin1 };
@@ -195,6 +195,8 @@ pub const HeapStream = struct {
     kind: StreamKind,
     direction: StreamDirection,
     element: StreamElement,
+    /// The width of an integer element, which takes whole bytes in a file.
+    byte_bits: u16,
     external_format: ExternalFormat,
     is_open: bool,
     /// Where a file stream writes back to, and what `pathname` reports.

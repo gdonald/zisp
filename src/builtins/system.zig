@@ -155,7 +155,7 @@ fn formatThroughFunction(ev: *Evaluator, dest: Value, control: Value, rest: []co
     _ = try ev.callFunction(control, call.items);
 
     if (!collecting) return value.NIL;
-    const stream = try streams.expectStream(target);
+    const stream = try streams.expectStream(ev, target);
     const text = try ev.heap.allocString(stream.output.items);
     stream.output.clearRetainingCapacity();
     return text;
