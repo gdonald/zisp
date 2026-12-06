@@ -171,6 +171,7 @@ pub fn registerNatives(ev: *Evaluator) !void {
     _ = try ev.defineNative("%LAST-ERROR-SYMBOL", &lastErrorSymbolFn);
     _ = try ev.defineNative("%LAST-TYPE-MISMATCH", &lastTypeMismatchFn);
     _ = try ev.defineNative("%LAST-ERROR-STREAM", &lastErrorStreamFn);
+    _ = try ev.defineNative("%LAST-ERROR-PATHNAME", &lastErrorPathnameFn);
     _ = try ev.defineNative("%LAST-ERROR-OBJECT", &lastErrorObjectFn);
 
     _ = try ev.defineNative("RPLACA", &rplacaFn);
@@ -720,6 +721,16 @@ fn lastErrorObjectFn(p: *anyopaque, args: []const Value) Error!Value {
     const object = ev.error_object;
     ev.error_object = .{ .raw = 0 };
     return if (object.raw == 0) value.NIL else object;
+}
+
+/// The pathname designator the last native file failure was about, or
+/// NIL, which is taken so it is reported once.
+fn lastErrorPathnameFn(p: *anyopaque, args: []const Value) Error!Value {
+    const ev = evaluator(p);
+    if (args.len != 0) return Error.WrongArgCount;
+    const pathname = ev.error_pathname;
+    ev.error_pathname = .{ .raw = 0 };
+    return if (pathname.raw == 0) value.NIL else pathname;
 }
 
 fn lastTypeMismatchFn(p: *anyopaque, args: []const Value) Error!Value {

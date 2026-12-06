@@ -171,6 +171,26 @@
              :signaled))
        '((:absolute :up) (:absolute :back) (:relative :wild-inferiors :up)))
 
+;; A file error names the pathname it was about, and a wild pathname
+;; names no one file.
+(let ((missing (scratch "missing.txt"))
+      (present (scratch "present.txt"))
+      (wild (make-pathname :name :wild :defaults (scratch "x.txt")))
+      (wild-directory (make-pathname :directory '(:relative :wild))))
+  (with-open-file (out present :direction :output :if-exists :supersede)
+    (write-line "x" out))
+  (flet ((failed-on (thunk)
+           (handler-case (progn (funcall thunk) :completed)
+             (file-error (condition) (file-error-pathname condition)))))
+    (and (eq (failed-on (lambda () (truename missing))) missing)
+         (eq (failed-on (lambda () (file-write-date missing))) missing)
+         (eq (failed-on (lambda () (open missing))) missing)
+         (eq (failed-on (lambda () (open present :direction :output :if-exists :error))) present)
+         (eq (failed-on (lambda () (probe-file wild))) wild)
+         (eq (failed-on (lambda () (truename wild))) wild)
+         (eq (failed-on (lambda () (ensure-directories-exist wild-directory))) wild-directory)
+         (null (probe-file missing)))))
+
 ;; Deleting, and deleting what is not there.
 (progn
   (dolist (path (directory (scratch "**/*.*")))

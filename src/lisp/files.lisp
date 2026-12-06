@@ -18,6 +18,8 @@
 
 (defun ensure-directories-exist (pathspec &key verbose)
   (declare (ignore verbose))
+  (when (wild-pathname-p pathspec)
+    (error 'file-error :pathname pathspec))
   (let ((dir (directory-namestring pathspec)))
     (values pathspec
             (if (string= dir "")

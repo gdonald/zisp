@@ -338,6 +338,7 @@ fn updateRoots(e: *evacuate_mod.Evacuator, ev: *Evaluator) !void {
     try e.update(&ev.error_expected);
     try e.update(&ev.error_stream);
     try e.update(&ev.error_object);
+    try e.update(&ev.error_pathname);
     var hosts = ev.logical_hosts.valueIterator();
     while (hosts.next()) |v| try e.update(v);
 }
@@ -602,6 +603,7 @@ fn pushEvaluatorState(marker: *mark_mod.Marker, ev: *Evaluator) !void {
     try marker.push(ev.error_expected);
     try marker.push(ev.error_stream);
     try marker.push(ev.error_object);
+    try marker.push(ev.error_pathname);
 
     var hosts = ev.logical_hosts.valueIterator();
     while (hosts.next()) |translations| try marker.push(translations.*);

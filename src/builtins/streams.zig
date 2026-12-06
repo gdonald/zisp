@@ -343,12 +343,12 @@ fn openFn(p: *anyopaque, args: []const Value) Error!Value {
 
     if (existing == null) {
         const missing = options.if_does_not_exist orelse try defaultIfMissing(ev, options);
-        if (try keywordIs(ev, missing, "ERROR")) return Error.FileError;
+        if (try keywordIs(ev, missing, "ERROR")) return pathnames.fileFailure(ev, args[0]);
         if (missing.equalsRaw(value.NIL)) return value.NIL;
         if (!try keywordIs(ev, missing, "CREATE")) return Error.TypeError;
     } else if (options.direction == .output or options.direction == .io) {
         const clash = options.if_exists orelse try ev.interner.internKeyword("NEW-VERSION");
-        if (try keywordIs(ev, clash, "ERROR")) return Error.FileError;
+        if (try keywordIs(ev, clash, "ERROR")) return pathnames.fileFailure(ev, args[0]);
         if (clash.equalsRaw(value.NIL)) return value.NIL;
     }
 

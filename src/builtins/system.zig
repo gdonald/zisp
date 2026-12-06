@@ -304,8 +304,8 @@ fn truenameFn(p: *anyopaque, args: []const Value) Error!Value {
     const ev = evaluator(p);
     if (args.len != 1) return Error.WrongArgCount;
     const io = ev.io orelse return Error.FileError;
-    const path = try pathnames.hostNamestring(ev, args[0]);
-    const resolved = truenameOf(ev, io, path) catch return Error.FileError;
+    const path = try pathnames.fileNamestring(ev, args[0]);
+    const resolved = truenameOf(ev, io, path) catch return pathnames.fileFailure(ev, args[0]);
     defer ev.allocator.free(resolved);
     return pathnames.parsed(ev, resolved);
 }
@@ -314,7 +314,7 @@ fn probeFileFn(p: *anyopaque, args: []const Value) Error!Value {
     const ev = evaluator(p);
     if (args.len != 1) return Error.WrongArgCount;
     const io = ev.io orelse return Error.FileError;
-    const path = try pathnames.hostNamestring(ev, args[0]);
+    const path = try pathnames.fileNamestring(ev, args[0]);
     const resolved = truenameOf(ev, io, path) catch return value.NIL;
     defer ev.allocator.free(resolved);
     return pathnames.parsed(ev, resolved);
@@ -327,8 +327,8 @@ fn fileWriteDateFn(p: *anyopaque, args: []const Value) Error!Value {
     const ev = evaluator(p);
     if (args.len != 1) return Error.WrongArgCount;
     const io = ev.io orelse return Error.FileError;
-    const path = try pathnames.hostNamestring(ev, args[0]);
-    const mtime = try fs.modified(io, path);
+    const path = try pathnames.fileNamestring(ev, args[0]);
+    const mtime = fs.modified(io, path) catch return pathnames.fileFailure(ev, args[0]);
     const seconds: i64 = @intCast(@divFloor(mtime.nanoseconds, std.time.ns_per_s));
     return Value.fromFixnum(seconds + UNIX_EPOCH_UNIVERSAL_TIME);
 }

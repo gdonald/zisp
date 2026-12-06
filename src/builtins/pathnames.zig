@@ -202,6 +202,19 @@ pub fn hostNamestring(ev: *Evaluator, designator: Value) Error![]const u8 {
     return namestringOf(ev.heap.allocator, merged);
 }
 
+/// The namestring of the one existing file a designator names, for the
+/// functions that read a file's attributes. A wild pathname names none.
+pub fn fileNamestring(ev: *Evaluator, designator: Value) Error![]const u8 {
+    if ((try wildPathnamePFn(@ptrCast(ev), &.{designator})).equalsRaw(value.T)) return fileFailure(ev, designator);
+    return hostNamestring(ev, designator);
+}
+
+/// A file error about the file a designator names.
+pub fn fileFailure(ev: *Evaluator, designator: Value) Error {
+    ev.error_pathname = designator;
+    return Error.FileError;
+}
+
 /// What a file stream opened on a pathname designator reports as its
 /// pathname: a logical pathname as given, and a physical one merged
 /// with `*default-pathname-defaults*`.

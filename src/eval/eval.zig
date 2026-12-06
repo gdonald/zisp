@@ -182,6 +182,8 @@ pub const Evaluator = struct {
     error_stream: Value = .{ .raw = 0 },
     // The object a native `PrintNotReadable` could not print readably.
     error_object: Value = .{ .raw = 0 },
+    // The pathname designator a native `FileError` was about.
+    error_pathname: Value = .{ .raw = 0 },
     // Set while the condition standing for a native failure is being
     // built, so a failure in building it is not offered in turn.
     building_failure_condition: bool = false,

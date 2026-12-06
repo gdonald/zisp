@@ -426,13 +426,15 @@ or `warn`, the restarts are associated with the condition it signals."
   "The slots a condition standing for a native failure can be given. What
 the failure was about is known for the cell errors, for a type error
 whose raise site recorded its datum and the type it wanted, for a stream
-error the stream it was reading, and for print-not-readable the object."
+error the stream it was reading, for print-not-readable the object, and
+for a file error the pathname."
   (cond ((subtypep type 'cell-error) (list :name (%last-error-symbol)))
         ((subtypep type 'type-error)
          (let ((mismatch (%last-type-mismatch)))
            (list :datum (car mismatch) :expected-type (cadr mismatch))))
         ((subtypep type 'stream-error) (list :stream (%last-error-stream)))
         ((subtypep type 'print-not-readable) (list :object (%last-error-object)))
+        ((subtypep type 'file-error) (list :pathname (%last-error-pathname)))
         ((subtypep type 'simple-condition)
          (list :format-control "~A" :format-arguments (list caught)))
         (t nil)))
