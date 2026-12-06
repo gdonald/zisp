@@ -61,5 +61,5 @@ test "every form in the logical pathname corpus evaluates to T" {
             return error.TestUnexpectedResult;
         }
     }
-    try testing.expectEqual(@as(u32, 23), checked);
+    try testing.expectEqual(@as(u32, 31), checked);
 }

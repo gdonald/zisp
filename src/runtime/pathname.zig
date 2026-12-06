@@ -17,14 +17,17 @@ const Interner = symbol_mod.Interner;
 /// spells a wild component.
 /// A logical namestring names its host before a colon and separates
 /// directories with semicolons: `SYS:SRC;CODE;EVAL.LISP.NEWEST`.
-pub fn parseLogical(h: *Heap, interner: *Interner, host: []const u8, text: []const u8) !heap.Pathname {
+pub fn parseLogical(h: *Heap, interner: *Interner, host: []const u8, given: []const u8) !heap.Pathname {
+    // Logical pathname words are read in uppercase.
+    const text = try std.ascii.allocUpperString(h.allocator, given);
+    defer h.allocator.free(text);
     // Each component is built in turn, and building the next one
     // allocates, so the ones already built are held meanwhile.
     var held = h.protect();
     defer held.close();
     var parts = heap.Pathname{
         .host = try h.allocString(host),
-        .device = value.NIL,
+        .device = try interner.internKeyword("UNSPECIFIC"),
         .directory = value.NIL,
         .name = value.NIL,
         .type_ = value.NIL,

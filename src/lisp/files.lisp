@@ -69,11 +69,20 @@
                                ((member segment '(:up :back)) (list (concatenate 'string base "../")))
                                (t (list (concatenate 'string base segment "/")))))))))
 
+(defun %unresolvable-directory-p (segments)
+  "Whether a directory list goes up from the root or from a wildcard run,
+which names no directory to list."
+  (loop for (before after) on segments
+          thereis (and (member after '(:up :back))
+                       (member before '(:absolute :wild-inferiors)))))
+
 (defun directory (pathspec &key)
   (let* ((pattern (pathname pathspec))
          (name (pathname-name pattern))
          (type (pathname-type pattern))
          (found '()))
+    (when (%unresolvable-directory-p (pathname-directory pattern))
+      (error 'file-error :pathname pathspec))
     (dolist (base (%expand-directory (or (pathname-directory pattern) '(:relative))))
       (cond ((and (null name) (null type))
              (let ((dir (probe-file (if (string= base "") "./" base))))
@@ -104,11 +113,23 @@
   (let ((host (pathname-host (pathname pathname))))
     (if (stringp host) host "")))
 
-;; A namestring that merges with DEFAULTS back into PATHNAME: the whole
-;; namestring always does.
+;; The shortest namestring that merges with DEFAULTS back into PATHNAME:
+;; relative to the defaults' directory when it lies inside it.
 (defun enough-namestring (pathname &optional (defaults *default-pathname-defaults*))
-  (declare (ignore defaults))
-  (namestring pathname))
+  (let* ((path (pathname pathname))
+         (directory (pathname-directory path))
+         (base (pathname-directory (pathname defaults)))
+         (depth (length base)))
+    (if (and (eq (first directory) :absolute)
+             (eq (first base) :absolute)
+             (equal (pathname-host path) (pathname-host defaults))
+             (<= depth (length directory))
+             (equal base (subseq directory 0 depth)))
+        (namestring (make-pathname :directory (and (< depth (length directory))
+                                                   (cons :relative (nthcdr depth directory)))
+                                   :name (pathname-name path)
+                                   :type (pathname-type path)))
+        (namestring path))))
 
 ;; Who wrote a file is not recorded, so there is no author to give, but
 ;; the file has to exist.

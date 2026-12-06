@@ -767,7 +767,7 @@ Every test the suite's own driver runs passes, interpreted and compiled. The per
   - [x] 11.5.8. `structures/`: 0 failures
   - [x] 11.5.9. `types-and-classes/`: 0 failures
 - [ ] 11.6. Files and streams
-  - [ ] 11.6.1. `pathnames/`: 0 failures
+  - [x] 11.6.1. `pathnames/`: 0 failures
   - [ ] 11.6.2. `files/`: 0 failures
   - [ ] 11.6.3. `streams/`: 0 failures, including broadcast, concatenated, echo, synonym and two-way streams, and binary streams of every element type
 - [ ] 11.7. The rest of the suite

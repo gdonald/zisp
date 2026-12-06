@@ -463,6 +463,10 @@ fn namestringReadsBack(p: *const heap.HeapPathname) bool {
     // A logical namestring reads back as one only where its host is
     // defined, which the printer cannot know.
     if (p.is_logical) return false;
+    // A parsed namestring has no host, device or version.
+    for ([_]Value{ p.host, p.device, p.version }) |component| {
+        if (!component.equalsRaw(value.NIL)) return false;
+    }
     const has_type = !p.type_.equalsRaw(value.NIL);
     if (p.name.equalsRaw(value.NIL)) return !has_type;
     if (!heap.isString(p.name)) return true;

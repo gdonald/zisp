@@ -125,6 +125,52 @@
        (probe-file (scratch "renamed.txt"))
        t))
 
+;; A file stream designates the pathname it was opened on, merged with
+;; the defaults, open or closed, and so does a synonym stream naming it.
+(progn
+  (with-open-file (out (scratch "named.txt") :direction :output :if-exists :supersede)
+    (write-line "x" out))
+  (let ((stream (open (scratch "named.txt"))))
+    (close stream)
+    (defparameter *named-stream* stream)
+    (and (equal (pathname stream) (merge-pathnames (scratch "named.txt")))
+         (string= (file-namestring stream) "named.txt")
+         (equal (truename stream) (truename (scratch "named.txt")))
+         (null (wild-pathname-p stream))
+         (string= (pathname-name (make-synonym-stream '*named-stream*)) "named")
+         (string= (enough-namestring stream) (scratch "named.txt")))))
+
+;; A stream with no file behind it designates no pathname, and neither
+;; does a synonym stream for one or for a variable holding no stream.
+(let ((stream (make-string-input-stream "x")))
+  (defparameter *text-stream* stream)
+  (defparameter *no-stream* 7)
+  (and (handler-case (progn (pathname stream) nil)
+         (type-error (condition) (eq (type-error-datum condition) stream)))
+       (null (ignore-errors (pathname (make-synonym-stream '*text-stream*))))
+       (null (ignore-errors (pathname (make-synonym-stream '*no-stream*))))))
+
+;; A file opened on a logical pathname is written where it translates to,
+;; its stream gives back the logical pathname, and the logical namestring
+;; finds the file.
+(progn
+  (setf (logical-pathname-translations "SCRATCH")
+        (list (list "SCRATCH:**;*.*.*" (merge-pathnames (scratch "**/*.*")))))
+  (and (with-open-file (out "SCRATCH:LOGICAL.TXT" :direction :output :if-exists :supersede)
+         (write-line "x" out)
+         (equal (logical-pathname out) (logical-pathname "SCRATCH:LOGICAL.TXT")))
+       (probe-file (scratch "logical.txt"))
+       (equal (probe-file "SCRATCH:LOGICAL.TXT") (probe-file (scratch "logical.txt")))
+       t))
+
+;; Listing a directory above the root, or above a wildcard run, is a
+;; file error.
+(every (lambda (directory)
+         (eq (handler-case (directory (make-pathname :directory directory))
+               (file-error () :signaled))
+             :signaled))
+       '((:absolute :up) (:absolute :back) (:relative :wild-inferiors :up)))
+
 ;; Deleting, and deleting what is not there.
 (progn
   (dolist (path (directory (scratch "**/*.*")))

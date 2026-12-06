@@ -112,7 +112,7 @@ fn makeStringFn(p: *anyopaque, args: []const Value) Error!Value {
 /// Fill `out` with the value of each keyword in `names`, taken from its
 /// leftmost occurrence in `opts`, or null when it is absent. Any other
 /// keyword is a program error unless `:allow-other-keys` is true.
-fn keywordValues(ev: *Evaluator, opts: []const Value, names: []const []const u8, out: []?Value) Error!void {
+pub fn keywordValues(ev: *Evaluator, opts: []const Value, names: []const []const u8, out: []?Value) Error!void {
     if (opts.len % 2 != 0) return Error.WrongArgCount;
     @memset(out, null);
     const allow_kw = try ev.interner.internKeyword("ALLOW-OTHER-KEYS");

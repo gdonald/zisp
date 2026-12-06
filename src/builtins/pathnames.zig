@@ -18,6 +18,7 @@ const eval_mod = @import("../eval/eval.zig");
 const readtables = @import("readtables.zig");
 const function = @import("../eval/function.zig");
 const fs = @import("fs.zig");
+const strings = @import("strings.zig");
 
 const Value = value.Value;
 const Evaluator = eval_mod.Evaluator;
@@ -134,8 +135,9 @@ fn holdParts(held: *stack_mod.Region, parts: heap.Pathname) !void {
 }
 
 fn componentsOf(ev: *Evaluator, v: Value) Error!heap.Pathname {
-    if (heap.isPathname(v)) {
-        const p = heap.asPathname(v);
+    const target = try designatedPathname(ev, v);
+    if (heap.isPathname(target)) {
+        const p = heap.asPathname(target);
         return .{
             .host = p.host,
             .device = p.device,
@@ -143,22 +145,71 @@ fn componentsOf(ev: *Evaluator, v: Value) Error!heap.Pathname {
             .name = p.name,
             .type_ = p.type_,
             .version = p.version,
+            .is_logical = p.is_logical,
         };
     }
-    if (isString(v)) {
-        const text = try heap.stringUtf8Alloc(ev.heap.allocator, v);
-        return parseText(ev, text);
+    const text = try heap.stringUtf8Alloc(ev.heap.allocator, target);
+    return parseText(ev, text);
+}
+
+/// The pathname or string a pathname designator stands for.
+fn designatedPathname(ev: *Evaluator, v: Value) Error!Value {
+    return designated(v) orelse designatorMismatch(ev, v);
+}
+
+/// The pathname or string `v` stands for, or null when it designates
+/// none. A file stream designates the pathname it was opened with, and a
+/// synonym stream whatever its variable's stream designates.
+fn designated(v: Value) ?Value {
+    if (heap.isPathname(v) or isString(v)) return v;
+    var current = v;
+    var hops: usize = 0;
+    while (heap.isStream(current) and hops < 64) : (hops += 1) {
+        const s = heap.asStream(current);
+        switch (s.kind) {
+            .file => return s.path,
+            .synonym => current = symbol_mod.symbol(s.target).value_cell,
+            else => return null,
+        }
     }
+    return null;
+}
+
+fn designatorMismatch(ev: *Evaluator, datum: Value) Error {
+    var held = ev.heap.protect();
+    defer held.close();
+    try held.push(datum);
+    ev.error_expected = try ev.heap.list(&.{
+        try ev.interner.intern("OR"),
+        try ev.interner.intern("PATHNAME"),
+        try ev.interner.intern("STRING"),
+        try ev.interner.intern("FILE-STREAM"),
+        try ev.interner.intern("SYNONYM-STREAM"),
+    });
+    ev.error_datum = datum;
     return Error.TypeError;
 }
 
 /// The namestring the file system is given for a pathname designator:
 /// the designator merged with `*default-pathname-defaults*`.
-pub fn hostNamestring(ev: *Evaluator, v: Value) Error![]const u8 {
-    if (heap.isPathname(v) and heap.asPathname(v).is_logical) return namestringOf(ev.heap.allocator, v);
+pub fn hostNamestring(ev: *Evaluator, designator: Value) Error![]const u8 {
+    const v = try pathnameOf(ev, designator);
+    if (heap.asPathname(v).is_logical) {
+        return namestringOf(ev.heap.allocator, try translateLogicalPathnameFn(@ptrCast(ev), &.{v}));
+    }
     const defaults = symbol_mod.symbol(try ev.interner.intern("*DEFAULT-PATHNAME-DEFAULTS*")).value_cell;
     const merged = try mergePathnamesFn(@ptrCast(ev), &.{ v, defaults });
     return namestringOf(ev.heap.allocator, merged);
+}
+
+/// What a file stream opened on a pathname designator reports as its
+/// pathname: a logical pathname as given, and a physical one merged
+/// with `*default-pathname-defaults*`.
+pub fn openedPathname(ev: *Evaluator, v: Value) Error!Value {
+    const given = try pathnameOf(ev, v);
+    if (heap.asPathname(given).is_logical) return given;
+    const defaults = symbol_mod.symbol(try ev.interner.intern("*DEFAULT-PATHNAME-DEFAULTS*")).value_cell;
+    return mergePathnamesFn(@ptrCast(ev), &.{ given, defaults });
 }
 
 /// A pathname from namestring text, for the callers that already hold
@@ -170,8 +221,14 @@ pub fn parsed(ev: *Evaluator, text: []const u8) Error!Value {
 fn pathnameFn(p: *anyopaque, args: []const Value) Error!Value {
     const ev = evaluator(p);
     if (args.len != 1) return Error.WrongArgCount;
-    if (heap.isPathname(args[0])) return args[0];
-    return ev.heap.allocPathname(try componentsOf(ev, args[0]));
+    return pathnameOf(ev, args[0]);
+}
+
+/// The pathname any pathname designator stands for.
+pub fn pathnameOf(ev: *Evaluator, v: Value) Error!Value {
+    const target = try designatedPathname(ev, v);
+    if (heap.isPathname(target)) return target;
+    return ev.heap.allocPathname(try componentsOf(ev, target));
 }
 
 fn pathnamepFn(p: *anyopaque, args: []const Value) Error!Value {
@@ -186,7 +243,9 @@ fn componentFn(comptime which: ComponentName) function.NativeFn {
     return struct {
         fn f(p: *anyopaque, args: []const Value) Error!Value {
             const ev = evaluator(p);
-            if (args.len != 1) return Error.WrongArgCount;
+            if (args.len < 1) return Error.WrongArgCount;
+            var case: [1]?Value = undefined;
+            try strings.keywordValues(ev, args[1..], &.{"CASE"}, &case);
             const parts = try componentsOf(ev, args[0]);
             return switch (which) {
                 .host => parts.host,
@@ -366,15 +425,44 @@ fn wildPathnamePFn(p: *anyopaque, args: []const Value) Error!Value {
     const ev = evaluator(p);
     if (args.len < 1 or args.len > 2) return Error.WrongArgCount;
     const parts = try componentsOf(ev, args[0]);
-    for ([_]Value{ parts.name, parts.type_, parts.version, parts.host, parts.device }) |c| {
-        if (try isKeyword(ev, c, "WILD")) return value.T;
+    const field = if (args.len == 2) args[1] else value.NIL;
+    const fields = [_]struct { []const u8, Value }{
+        .{ "HOST", parts.host },
+        .{ "DEVICE", parts.device },
+        .{ "NAME", parts.name },
+        .{ "TYPE", parts.type_ },
+        .{ "VERSION", parts.version },
+    };
+    var known = field.equalsRaw(value.NIL);
+    for (fields) |entry| {
+        const asked = try isKeyword(ev, field, entry[0]);
+        known = known or asked;
+        if ((asked or field.equalsRaw(value.NIL)) and try isKeyword(ev, entry[1], "WILD")) return value.T;
     }
+    const directory_asked = try isKeyword(ev, field, "DIRECTORY");
+    if (!known and !directory_asked) return fieldMismatch(ev, field);
+    if (!directory_asked and !field.equalsRaw(value.NIL)) return value.NIL;
     var rest = parts.directory;
     while (rest.isCons()) : (rest = heap.cdr(rest)) {
         const c = heap.car(rest);
         if (try isKeyword(ev, c, "WILD") or try isKeyword(ev, c, "WILD-INFERIORS")) return value.T;
     }
     return value.NIL;
+}
+
+/// A type error for a `wild-pathname-p` field that names no component.
+fn fieldMismatch(ev: *Evaluator, field: Value) Error {
+    var held = ev.heap.protect();
+    defer held.close();
+    try held.push(field);
+    try held.push(try ev.interner.intern("MEMBER"));
+    try held.push(value.NIL);
+    for ([_][]const u8{ "HOST", "DEVICE", "DIRECTORY", "NAME", "TYPE", "VERSION" }) |name| {
+        try held.push(try keyword(ev, name));
+    }
+    ev.error_expected = try ev.heap.list(held.items()[1..]);
+    ev.error_datum = field;
+    return Error.TypeError;
 }
 
 // --- merging ---
@@ -398,16 +486,27 @@ fn mergePathnamesFn(p: *anyopaque, args: []const Value) Error!Value {
     try holdParts(&held, defaults);
     const default_version = if (args.len == 3) args[2] else try keyword(ev, "NEWEST");
 
-    if (parts.host.equalsRaw(value.NIL)) parts.host = defaults.host;
-    if (parts.device.equalsRaw(value.NIL)) parts.device = defaults.device;
-    parts.directory = try mergedDirectory(ev, parts.directory, defaults.directory);
-    held.setItem(2, parts.directory);
+    // A pathname on another host keeps its own directory, since the
+    // defaults' directory means nothing there.
+    const same_host = parts.host.equalsRaw(value.NIL) or equality.equal(parts.host, defaults.host);
+    if (parts.host.equalsRaw(value.NIL)) {
+        parts.host = defaults.host;
+        parts.is_logical = defaults.is_logical;
+    }
+    if (same_host) {
+        if (parts.device.equalsRaw(value.NIL)) parts.device = defaults.device;
+        parts.directory = try mergedDirectory(ev, parts.directory, defaults.directory);
+        held.setItem(2, parts.directory);
+    }
 
     const name_was_supplied = !parts.name.equalsRaw(value.NIL);
     if (!name_was_supplied) parts.name = defaults.name;
     if (parts.type_.equalsRaw(value.NIL)) parts.type_ = defaults.type_;
     if (parts.version.equalsRaw(value.NIL)) {
-        parts.version = if (name_was_supplied) default_version else defaults.version;
+        parts.version = if (name_was_supplied or defaults.version.equalsRaw(value.NIL))
+            default_version
+        else
+            defaults.version;
     }
     return ev.heap.allocPathname(parts);
 }
@@ -526,14 +625,15 @@ fn setLogicalPathnameTranslationsFn(p: *anyopaque, args: []const Value) Error!Va
 fn logicalPathnameFn(p: *anyopaque, args: []const Value) Error!Value {
     const ev = evaluator(p);
     if (args.len != 1) return Error.WrongArgCount;
-    if (heap.isPathname(args[0])) {
-        if (!heap.asPathname(args[0]).is_logical) return Error.TypeError;
-        return args[0];
+    const logical_type = "LOGICAL-PATHNAME";
+    const given = designated(args[0]) orelse return ev.typeMismatch(args[0], logical_type);
+    if (heap.isPathname(given)) {
+        if (!heap.asPathname(given).is_logical) return ev.typeMismatch(args[0], logical_type);
+        return given;
     }
-    if (!heap.isString(args[0])) return Error.TypeError;
-    const text = try heap.stringUtf8Alloc(ev.heap.allocator, args[0]);
+    const text = try heap.stringUtf8Alloc(ev.heap.allocator, given);
     const parts = try parseText(ev, text);
-    if (!parts.is_logical) return Error.FileError;
+    if (!parts.is_logical) return ev.typeMismatch(args[0], logical_type);
     return ev.heap.allocPathname(parts);
 }
 
@@ -608,7 +708,7 @@ fn matchComponent(ev: *Evaluator, pattern: Value, source: Value, slot: *?Value) 
 
 /// Match a directory list, where `:wild-inferiors` stands for any number
 /// of components and `:wild` for exactly one.
-fn matchDirectory(ev: *Evaluator, pattern: Value, source: Value, caps: *Captures) Error!bool {
+fn matchDirectory(ev: *Evaluator, pattern: Value, source: Value, source_is_logical: bool, caps: *Captures) Error!bool {
     var pattern_items: std.ArrayList(Value) = .empty;
     defer pattern_items.deinit(ev.allocator);
     var source_items: std.ArrayList(Value) = .empty;
@@ -616,6 +716,8 @@ fn matchDirectory(ev: *Evaluator, pattern: Value, source: Value, caps: *Captures
     try collect(ev, pattern, &pattern_items);
     try collect(ev, source, &source_items);
     if (pattern_items.items.len == 0) return source_items.items.len == 0;
+    // A logical pathname with no directory is at its host's root.
+    if (source_items.items.len == 0 and source_is_logical) try source_items.append(ev.allocator, try keyword(ev, "ABSOLUTE"));
     if (source_items.items.len == 0) return false;
     // The :absolute or :relative head has to agree before the rest can.
     if (!equality.equal(pattern_items.items[0], source_items.items[0])) return false;
@@ -655,16 +757,30 @@ fn listOf(ev: *Evaluator, items: []const Value) Error!Value {
     return ev.heap.list(items);
 }
 
-fn substituteComponent(ev: *Evaluator, pattern: Value, captured: ?Value) Error!Value {
-    if (try isWild(ev, pattern)) return captured orelse value.NIL;
+fn substituteComponent(ev: *Evaluator, pattern: Value, captured: ?Value, downcase: bool) Error!Value {
+    if (try isWild(ev, pattern)) return inCase(ev, captured orelse value.NIL, downcase);
     return pattern;
 }
 
-fn substituteDirectory(ev: *Evaluator, pattern: Value, caps: *Captures) Error!Value {
+/// A word carried from a logical pathname into a physical one is
+/// written in lowercase.
+fn inCase(ev: *Evaluator, v: Value, downcase: bool) Error!Value {
+    if (!downcase or !isString(v)) return v;
+    const text = try heap.stringUtf8Alloc(ev.heap.allocator, v);
+    defer ev.heap.allocator.free(text);
+    for (text) |*c| c.* = std.ascii.toLower(c.*);
+    return ev.heap.allocString(text);
+}
+
+fn substituteDirectory(ev: *Evaluator, pattern: Value, caps: *Captures, downcase: bool) Error!Value {
     if (!pattern.isCons()) return pattern;
     var out: std.ArrayList(Value) = .empty;
     defer out.deinit(ev.allocator);
+    // Which entries of `out` a wildcard filled in.
+    var captured: std.ArrayList(bool) = .empty;
+    defer captured.deinit(ev.allocator);
     try out.append(ev.allocator, heap.car(pattern));
+    try captured.append(ev.allocator, false);
 
     var rest = heap.cdr(pattern);
     while (rest.isCons()) : (rest = heap.cdr(rest)) {
@@ -673,16 +789,37 @@ fn substituteDirectory(ev: *Evaluator, pattern: Value, caps: *Captures) Error!Va
             var run = caps.takeDirectory() orelse value.NIL;
             while (run.isCons()) : (run = heap.cdr(run)) {
                 try out.append(ev.allocator, heap.car(run));
+                try captured.append(ev.allocator, true);
             }
             continue;
         }
-        if (try isWild(ev, c)) {
-            try out.append(ev.allocator, caps.takeDirectory() orelse value.NIL);
-            continue;
-        }
-        try out.append(ev.allocator, c);
+        const wild = try isWild(ev, c);
+        try out.append(ev.allocator, if (wild) caps.takeDirectory() orelse value.NIL else c);
+        try captured.append(ev.allocator, wild);
     }
-    return listOf(ev, out.items);
+    const list = try listOf(ev, out.items);
+    if (downcase) try downcaseCaptured(ev, list, captured.items);
+    return list;
+}
+
+/// Replace each captured string in a fresh list with its lowercase copy.
+/// Making a copy can move the list, so each cell is found again from the
+/// root.
+fn downcaseCaptured(ev: *Evaluator, list: Value, captured: []const bool) Error!void {
+    var held = ev.heap.protect();
+    defer held.close();
+    try held.push(list);
+    for (captured, 0..) |was_captured, index| {
+        if (!was_captured) continue;
+        const lowered = try inCase(ev, heap.car(nthCell(held.items()[0], index)), true);
+        heap.setCar(ev.heap, nthCell(held.items()[0], index), lowered);
+    }
+}
+
+fn nthCell(list: Value, index: usize) Value {
+    var cell = list;
+    for (0..index) |_| cell = heap.cdr(cell);
+    return cell;
 }
 
 /// `(translate-pathname source from to)`: match `source` against `from`,
@@ -702,7 +839,7 @@ fn pathnameMatchPFn(p: *anyopaque, args: []const Value) Error!Value {
     try holdParts(&held, pattern);
     var caps = Captures{};
     defer caps.deinit(ev);
-    if (!pattern.directory.equalsRaw(value.NIL) and !try matchDirectory(ev, pattern.directory, source.directory, &caps)) return value.NIL;
+    if (!pattern.directory.equalsRaw(value.NIL) and !try matchDirectory(ev, pattern.directory, source.directory, source.is_logical, &caps)) return value.NIL;
     if (!pattern.name.equalsRaw(value.NIL) and !try matchComponent(ev, pattern.name, source.name, &caps.name)) return value.NIL;
     if (!pattern.type_.equalsRaw(value.NIL) and !try matchComponent(ev, pattern.type_, source.type_, &caps.type_)) return value.NIL;
     return value.T;
@@ -729,7 +866,7 @@ fn translate(ev: *Evaluator, source_v: Value, from_v: Value, to_v: Value) Error!
 
     var caps = Captures{};
     defer caps.deinit(ev);
-    if (!try matchDirectory(ev, from.directory, source.directory, &caps)) return null;
+    if (!try matchDirectory(ev, from.directory, source.directory, source.is_logical, &caps)) return null;
     if (!try matchComponent(ev, from.name, source.name, &caps.name)) return null;
     if (!try matchComponent(ev, from.type_, source.type_, &caps.type_)) return null;
 
@@ -737,11 +874,12 @@ fn translate(ev: *Evaluator, source_v: Value, from_v: Value, to_v: Value) Error!
     parts.host = to.host;
     parts.device = to.device;
     parts.is_logical = to.is_logical;
-    parts.directory = try substituteDirectory(ev, to.directory, &caps);
+    const downcase = source.is_logical and !to.is_logical;
+    parts.directory = try substituteDirectory(ev, to.directory, &caps, downcase);
     try held.push(parts.directory);
-    parts.name = try substituteComponent(ev, to.name, caps.name);
+    parts.name = try substituteComponent(ev, to.name, caps.name, downcase);
     try held.push(parts.name);
-    parts.type_ = try substituteComponent(ev, to.type_, caps.type_);
+    parts.type_ = try substituteComponent(ev, to.type_, caps.type_, downcase);
     try held.push(parts.type_);
     parts.version = if (try isWild(ev, to.version)) source.version else to.version;
     return try ev.heap.allocPathname(parts);
@@ -766,13 +904,13 @@ fn translateLogicalPathnameFn(p: *anyopaque, args: []const Value) Error!Value {
     while (heap.asPathname(current).is_logical and rounds < 64) : (rounds += 1) {
         const key = try hostKeyOf(ev, heap.asPathname(current).host);
         const rules = ev.logical_hosts.get(key) orelse return Error.FileError;
-        current = (try applyRules(ev, current, rules)) orelse return Error.FileError;
+        current = (try applyRules(ev, current, key, rules)) orelse return Error.FileError;
         held.setItem(0, current);
     }
     return current;
 }
 
-fn applyRules(ev: *Evaluator, source: Value, rules: Value) Error!?Value {
+fn applyRules(ev: *Evaluator, source: Value, host: []const u8, rules: Value) Error!?Value {
     var held = ev.heap.protect();
     defer held.close();
     try held.push(source);
@@ -783,26 +921,25 @@ fn applyRules(ev: *Evaluator, source: Value, rules: Value) Error!?Value {
     while (rest.isCons()) : (rest = heap.cdr(rest)) {
         const rule = heap.car(rest);
         if (!rule.isCons() or !heap.cdr(rule).isCons()) return Error.TypeError;
-        const from = try asRulePathname(ev, heap.car(rule), true);
+        const from = try asRulePathname(ev, heap.car(rule), host);
         held.setItem(2, from);
-        const to = try asRulePathname(ev, heap.car(heap.cdr(rule)), false);
+        const to = try asRulePathname(ev, heap.car(heap.cdr(rule)), null);
         if (try translate(ev, source, from, to)) |result| return result;
     }
     return null;
 }
 
 /// A rule's two halves are namestrings. The left one is read in the
-/// logical syntax, since it matches against a logical pathname.
-fn asRulePathname(ev: *Evaluator, v: Value, logical: bool) Error!Value {
+/// logical syntax, on the rule's own host when it names none, since it
+/// matches against a logical pathname.
+fn asRulePathname(ev: *Evaluator, v: Value, logical_host: ?[]const u8) Error!Value {
     if (heap.isPathname(v)) return v;
     if (!heap.isString(v)) return Error.TypeError;
     const text = try heap.stringUtf8Alloc(ev.heap.allocator, v);
-    if (logical) {
-        if (logicalHostOf(text)) |host| {
-            const key = try upcased(ev, host);
-            const parts = try pathname_mod.parseLogical(ev.heap, ev.interner, key, text[host.len + 1 ..]);
-            return ev.heap.allocPathname(parts);
-        }
+    const host = logical_host orelse return ev.heap.allocPathname(try pathname_mod.parse(ev.heap, ev.interner, text));
+    if (logicalHostOf(text)) |named| {
+        const key = try upcased(ev, named);
+        return ev.heap.allocPathname(try pathname_mod.parseLogical(ev.heap, ev.interner, key, text[named.len + 1 ..]));
     }
-    return ev.heap.allocPathname(try pathname_mod.parse(ev.heap, ev.interner, text));
+    return ev.heap.allocPathname(try pathname_mod.parseLogical(ev.heap, ev.interner, host, text));
 }

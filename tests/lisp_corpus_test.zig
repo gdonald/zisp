@@ -161,7 +161,7 @@ test "Zig expressions evaluated at Zig compile time" {
 
 test "files and file streams" {
     const checked = try runCorpus("file-streams", @embedFile("lisp/file-streams.lisp"));
-    try testing.expectEqual(@as(u32, 23), checked);
+    try testing.expectEqual(@as(u32, 27), checked);
 }
 
 test "inferred types in compiled code" {

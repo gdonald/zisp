@@ -23,7 +23,8 @@ cannot be read back signals `print-not-readable`: a function, a stream,
 a package, a readtable, an array whose element type is not T other than
 a string or a bit vector, an array with a dimension of zero ahead of a
 nonzero one, a logical pathname, and a pathname whose namestring parses
-back differently, such as one with a type and no name. A random state
+back differently, such as one with a type and no name or one with a
+version. A random state
 prints as `#.` and a call that makes it again. `princ` and `~A` print
 with `*print-readably*` off, whatever it holds.
 

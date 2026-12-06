@@ -60,5 +60,5 @@ test "every form in the merge-pathnames corpus evaluates to T" {
             return error.TestUnexpectedResult;
         }
     }
-    try testing.expectEqual(@as(u32, 25), checked);
+    try testing.expectEqual(@as(u32, 31), checked);
 }

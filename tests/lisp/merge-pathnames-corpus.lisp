@@ -4,7 +4,8 @@
 ;; defaults. A relative directory is appended to the default's directory
 ;; rather than replacing it. The version falls back to the third argument
 ;; when the name came from the first pathname, and to the default's
-;; version when the name came from the defaults.
+;; version when the name came from the defaults, and to the third
+;; argument again when neither pathname has a version.
 ;;
 ;; Each top-level form is self-checking and evaluates to T.
 
@@ -113,3 +114,45 @@
        (string= (pathname-name p) "x.tar")
        (string= (pathname-type p) "gz")
        (equal (pathname-directory p) '(:absolute "usr" "local" "lib"))))
+
+;; 25. With no version on either side, the default version applies.
+(eq (pathname-version (merge-pathnames (make-pathname) (make-pathname :directory '(:absolute "a"))))
+    :newest)
+
+;; 26. enough-namestring is relative to the defaults' directory when the
+;; pathname lies inside it, and whole otherwise.
+(and (string= (enough-namestring "/a/b/c.d" #p"/a/") "b/c.d")
+     (string= (enough-namestring "/a/c.d" #p"/a/") "c.d")
+     (string= (enough-namestring "/x/c.d" #p"/a/") "/x/c.d")
+     (string= (enough-namestring "c.d" #p"/a/") "c.d"))
+
+;; 27. The component readers take :case, and any other keyword only with
+;; :allow-other-keys.
+(and (string= (pathname-name "/a/b.c" :case :common) "b")
+     (string= (pathname-name "/a/b.c" :bogus 1 :allow-other-keys t) "b")
+     (eq (handler-case (pathname-name "/a/b.c" :bogus 1) (program-error () :signaled)) :signaled))
+
+;; 28. What is not a pathname designator is the datum of the type error.
+(handler-case (progn (pathname-name 7) nil)
+  (type-error (condition)
+    (and (eql (type-error-datum condition) 7)
+         (not (typep 7 (type-error-expected-type condition))))))
+
+;; 29. wild-pathname-p looks at one component when asked to.
+(let ((p (make-pathname :name :wild))
+      (q (make-pathname :directory '(:absolute :wild))))
+  (and (wild-pathname-p p :name)
+       (not (wild-pathname-p p :type))
+       (not (wild-pathname-p p :directory))
+       (wild-pathname-p q :directory)
+       (not (wild-pathname-p q :name))
+       (handler-case (progn (wild-pathname-p p :bogus) nil)
+         (type-error (condition)
+           (and (eq (type-error-datum condition) :bogus)
+                (not (typep :bogus (type-error-expected-type condition))))))))
+
+;; 30. A pathname with a version does not print readably, since its
+;; namestring reads back without one.
+(eq (handler-case (write-to-string (make-pathname :name "a" :version :newest) :readably t)
+      (print-not-readable () :signaled))
+    :signaled)

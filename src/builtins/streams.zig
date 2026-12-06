@@ -10,7 +10,6 @@ const arrays = @import("arrays.zig");
 const value = @import("../runtime/value.zig");
 const heap = @import("../runtime/heap.zig");
 const character = @import("../runtime/character.zig");
-const pathname_mod = @import("../runtime/pathname.zig");
 const symbol_mod = @import("../runtime/symbol.zig");
 const printer = @import("../runtime/printer.zig");
 const eval_mod = @import("../eval/eval.zig");
@@ -336,7 +335,10 @@ fn openFn(p: *anyopaque, args: []const Value) Error!Value {
     const ev = evaluator(p);
     if (args.len < 1) return Error.WrongArgCount;
     const options = try parseOpenOptions(ev, args[1..]);
-    const path = try pathnames.hostNamestring(ev, args[0]);
+    var held = ev.heap.protect();
+    defer held.close();
+    try held.push(try pathnames.openedPathname(ev, args[0]));
+    const path = try pathnames.hostNamestring(ev, held.items()[0]);
     const existing = try readWholeFile(ev, path);
 
     if (existing == null) {
@@ -353,10 +355,7 @@ fn openFn(p: *anyopaque, args: []const Value) Error!Value {
     var stream = emptyStream(.file, options.direction);
     stream.element = options.element;
     stream.external_format = options.external_format;
-    stream.path = try pathname_mod.parseText(ev.heap, ev.interner, path);
-    var held = ev.heap.protect();
-    defer held.close();
-    try held.push(stream.path);
+    stream.path = held.items()[0];
     stream.input = existing orelse &.{};
     if (options.direction == .probe) {
         stream.is_open = false;
@@ -426,19 +425,27 @@ fn closeFn(p: *anyopaque, args: []const Value) Error!Value {
     if (!s.is_open) return value.NIL;
     s.is_open = false;
     if (!fs.available or s.kind != .file) return value.T;
-    if (s.direction == .output or s.direction == .io) try writeBack(ev, s);
-    if (heap.isString(s.delete_on_close)) {
+    // Translating a logical pathname allocates, which can move the stream.
+    var held = ev.heap.protect();
+    defer held.close();
+    try held.push(args[0]);
+    if (s.direction == .output or s.direction == .io) try writeBack(ev, held.items()[0]);
+    const closed = heap.asStream(held.items()[0]);
+    if (heap.isString(closed.delete_on_close)) {
         const io = ev.io orelse return Error.FileError;
-        const backup = try heap.stringUtf8Alloc(ev.heap.allocator, s.delete_on_close);
+        const backup = try heap.stringUtf8Alloc(ev.heap.allocator, closed.delete_on_close);
         fs.deleteFile(io, backup) catch {};
     }
     return value.T;
 }
 
-fn writeBack(ev: *Evaluator, s: *Stream) Error!void {
+fn writeBack(ev: *Evaluator, stream: Value) Error!void {
     const io = ev.io orelse return Error.FileError;
-    const path = try pathnames.namestringOf(ev.heap.allocator, s.path);
-    try fs.writeFile(io, path, s.output.items);
+    var held = ev.heap.protect();
+    defer held.close();
+    try held.push(stream);
+    const path = try pathnames.hostNamestring(ev, heap.asStream(stream).path);
+    try fs.writeFile(io, path, heap.asStream(held.items()[0]).output.items);
 }
 
 fn flushStreamFn(p: *anyopaque, args: []const Value) Error!Value {
