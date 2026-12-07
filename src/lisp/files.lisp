@@ -2,6 +2,25 @@
 
 (in-package "COMMON-LISP")
 
+(defun %open-element-type (type)
+  "The element type a file holds TYPE in: a character type, or the
+smallest (unsigned-byte n) or (signed-byte n) that TYPE is a subtype of."
+  (cond ((member type '(character base-char :default)) type)
+        ((member type '(unsigned-byte signed-byte)) (list type 8))
+        ((and (consp type) (member (car type) '(unsigned-byte signed-byte))) type)
+        ((subtypep type 'character) 'character)
+        ((subtypep type 'integer)
+         (loop for bits from 1 to 4096
+               when (subtypep type (list 'unsigned-byte bits)) return (list 'unsigned-byte bits)
+               when (subtypep type (list 'signed-byte bits)) return (list 'signed-byte bits)
+               finally (error 'type-error :datum type :expected-type '(signed-byte 4096))))
+        (t (error 'type-error :datum type :expected-type '(or (member character :default) integer)))))
+
+(defun open (filespec &rest options &key (element-type 'character element-type-p) &allow-other-keys)
+  (if element-type-p
+      (apply #'%open filespec :element-type (%open-element-type element-type) options)
+      (apply #'%open filespec options)))
+
 (defmacro %signaling-file-error ((pathname) &body body)
   `(handler-case (progn ,@body)
      (file-error () (error 'file-error :pathname ,pathname))))
@@ -139,6 +158,72 @@ which names no directory to list."
   (truename pathspec)
   nil)
 
-(export '(delete-file rename-file ensure-directories-exist directory))
+(defun compile-file-pathname (input-file &key output-file &allow-other-keys)
+  (let ((compiled (%compile-file-pathname input-file)))
+    (if output-file
+        (let ((output (pathname output-file)))
+          (merge-pathnames output
+                           (if (pathname-directory output)
+                               (make-pathname :directory nil :defaults compiled)
+                               compiled)))
+        compiled)))
+
+(defun compile-file (input-file &key output-file (verbose *compile-verbose*)
+                                     (print *compile-print*) external-format)
+  (declare (ignore print external-format))
+  (let* ((pathname (merge-pathnames input-file))
+         (truename (truename pathname))
+         (output (translate-logical-pathname
+                  (compile-file-pathname pathname :output-file output-file)))
+         (warnings-p nil)
+         (failure-p nil))
+    (when verbose
+      (format t "~&; Compiling ~A~%" (namestring truename)))
+    (handler-bind (((or error warning)
+                     (lambda (condition)
+                       (setq warnings-p t)
+                       (unless (typep condition 'style-warning)
+                         (setq failure-p t)))))
+      (let ((*readtable* *readtable*)
+            (*package* *package*)
+            (*compile-file-pathname* pathname)
+            (*compile-file-truename* truename))
+        (%compile-file (namestring truename) (namestring output))))
+    (values (truename output) warnings-p failure-p)))
+
+(defun %load-stream (stream print)
+  (let ((eof (list nil)))
+    (loop
+      (let ((form (read stream nil eof)))
+        (when (eq form eof)
+          (return t))
+        (let ((values (multiple-value-list (eval form))))
+          (when print
+            (format t "~&~{~S~^ ~}~%" values)))))))
+
+(defun load (filespec &key (verbose *load-verbose*) (print *load-print*)
+                           (if-does-not-exist t) external-format)
+  (declare (ignore external-format))
+  (let ((*readtable* *readtable*)
+        (*package* *package*))
+    (if (and (streamp filespec) (not (typep filespec 'file-stream)))
+        (progn
+          (when verbose
+            (format t "~&; Loading ~A~%" filespec))
+          (%load-stream filespec print))
+        (let* ((pathname (merge-pathnames filespec))
+               (file (%resolve-load-path
+                      (namestring (translate-logical-pathname pathname)))))
+          (cond (file
+                 (when verbose
+                   (format t "~&; Loading ~A~%" file))
+                 (let ((*load-pathname* pathname)
+                       (*load-truename* (truename file)))
+                   (%load-file file print)))
+                (if-does-not-exist
+                 (error 'file-error :pathname pathname))
+                (t nil))))))
+
+(export '(open delete-file rename-file ensure-directories-exist directory))
 
 (in-package "COMMON-LISP-USER")

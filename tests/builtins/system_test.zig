@@ -281,19 +281,31 @@ test "load reads and evaluates every form in a file" {
 test "load of a missing file is a file error" {
     const fx = try newFx();
     defer fx.deinit(testing.allocator);
-    try testing.expectError(error.FileError, fx.evalStr("(load \"does-not-exist-zzz.lisp\")"));
+    try testing.expect((try fx.evalStr("(handler-case (load \"does-not-exist-zzz.lisp\") (file-error () t))")).equalsRaw(value.T));
 }
 
-test "load requires a string argument" {
+test "load of a missing file is nil when if-does-not-exist is nil" {
     const fx = try newFx();
     defer fx.deinit(testing.allocator);
-    try testing.expectError(error.TypeError, fx.evalStr("(load 5)"));
+    try testing.expect((try fx.evalStr("(load \"does-not-exist-zzz.lisp\" :if-does-not-exist nil)")).equalsRaw(value.NIL));
 }
 
-test "load requires exactly one argument" {
+test "load requires a pathname designator" {
     const fx = try newFx();
     defer fx.deinit(testing.allocator);
-    try testing.expectError(error.WrongArgCount, fx.evalStr("(load)"));
+    try testing.expect((try fx.evalStr("(handler-case (load 5) (type-error () t))")).equalsRaw(value.T));
+}
+
+test "load requires a file" {
+    const fx = try newFx();
+    defer fx.deinit(testing.allocator);
+    try testing.expect((try fx.evalStr("(handler-case (load) (program-error () t))")).equalsRaw(value.T));
+}
+
+test "load rejects an unknown keyword" {
+    const fx = try newFx();
+    defer fx.deinit(testing.allocator);
+    try testing.expect((try fx.evalStr("(handler-case (load \"x.lisp\" :bad-key t) (program-error () t))")).equalsRaw(value.T));
 }
 
 test "load returns t on success" {

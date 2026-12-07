@@ -271,8 +271,7 @@ test "compile-file writes a loadable fasl and binds the pathname variables" {
     const path = try std.fmt.allocPrint(testing.allocator, ".zig-cache/tmp/{s}/cf.lisp", .{tmp.sub_path});
     defer testing.allocator.free(path);
 
-    // Compile: returns the fasl path, binds *compile-file-pathname*.
-    const src_form = try std.fmt.allocPrint(testing.allocator, "(compile-file \"{s}\")", .{path});
+    const src_form = try std.fmt.allocPrint(testing.allocator, "(namestring (compile-file \"{s}\"))", .{path});
     defer testing.allocator.free(src_form);
     const fasl_v = try fx.evalStr(src_form);
     try testing.expect(fasl_v.tag() == .heap and heap_mod.heapType(fasl_v) == .string);
@@ -280,24 +279,22 @@ test "compile-file writes a loadable fasl and binds the pathname variables" {
     defer testing.allocator.free(fasl_path);
     try testing.expect(std.mem.endsWith(u8, fasl_path, "cf.zfasl"));
 
-    // The compile-time capture saw the namestrings; outside they are nil.
-    const seen_p = try heap_mod.stringUtf8Alloc(testing.allocator, try fx.evalStr("seen-compile-pathname"));
+    const seen_p = try heap_mod.stringUtf8Alloc(testing.allocator, try fx.evalStr("(namestring seen-compile-pathname)"));
     defer testing.allocator.free(seen_p);
-    try testing.expectEqualStrings(path, seen_p);
-    const seen_t = try heap_mod.stringUtf8Alloc(testing.allocator, try fx.evalStr("seen-compile-truename"));
+    try testing.expect(std.mem.endsWith(u8, seen_p, path));
+    const seen_t = try heap_mod.stringUtf8Alloc(testing.allocator, try fx.evalStr("(namestring seen-compile-truename)"));
     defer testing.allocator.free(seen_t);
     try testing.expect(std.mem.endsWith(u8, seen_t, "/cf.lisp"));
     try testing.expect(seen_t.len > 0 and seen_t[0] == '/');
     try testing.expect((try fx.evalStr("*compile-file-pathname*")).equalsRaw(value.NIL));
     try testing.expect((try fx.evalStr("*compile-file-truename*")).equalsRaw(value.NIL));
 
-    // Load the fasl: load-time forms run, *load-pathname* was bound.
     const load_form = try std.fmt.allocPrint(testing.allocator, "(load \"{s}\")", .{fasl_path});
     defer testing.allocator.free(load_form);
     _ = try fx.evalStr(load_form);
     const marker = try fx.evalStr("loaded-marker");
     try testing.expectEqual(@as(i64, 99), marker.toFixnum());
-    const seen_lp = try heap_mod.stringUtf8Alloc(testing.allocator, try fx.evalStr("seen-load-pathname"));
+    const seen_lp = try heap_mod.stringUtf8Alloc(testing.allocator, try fx.evalStr("(namestring seen-load-pathname)"));
     defer testing.allocator.free(seen_lp);
     try testing.expectEqualStrings(fasl_path, seen_lp);
     try testing.expect((try fx.evalStr("*load-pathname*")).equalsRaw(value.NIL));
@@ -308,9 +305,9 @@ test "compile-file argument errors" {
     const fx = try newFx();
     defer fx.deinit(testing.allocator);
 
-    try testing.expectError(Error.WrongArgCount, fx.evalStr("(compile-file)"));
-    try testing.expectError(Error.TypeError, fx.evalStr("(compile-file 5)"));
-    try testing.expectError(Error.FileError, fx.evalStr("(compile-file \"no-such-file.lisp\")"));
+    try testing.expect((try fx.evalStr("(handler-case (compile-file) (program-error () t))")).equalsRaw(value.T));
+    try testing.expect((try fx.evalStr("(handler-case (compile-file 5) (type-error () t))")).equalsRaw(value.T));
+    try testing.expect((try fx.evalStr("(handler-case (compile-file \"no-such-file.lisp\") (file-error () t))")).equalsRaw(value.T));
 }
 
 test "compile-file accepts a pathname and names the fasl after the source" {
@@ -323,7 +320,7 @@ test "compile-file accepts a pathname and names the fasl after the source" {
     const path = try std.fmt.allocPrint(testing.allocator, ".zig-cache/tmp/{s}/rt.lsp", .{tmp.sub_path});
     defer testing.allocator.free(path);
 
-    const src = try std.fmt.allocPrint(testing.allocator, "(compile-file (pathname \"{s}\"))", .{path});
+    const src = try std.fmt.allocPrint(testing.allocator, "(namestring (compile-file (pathname \"{s}\")))", .{path});
     defer testing.allocator.free(src);
     const fasl_v = try fx.evalStr(src);
     const rt_path = try heap_mod.stringUtf8Alloc(testing.allocator, fasl_v);
@@ -347,7 +344,7 @@ test "a fasl of shared subforms reads back in full" {
     const path = try std.fmt.allocPrint(testing.allocator, ".zig-cache/tmp/{s}/shared.lisp", .{tmp.sub_path});
     defer testing.allocator.free(path);
 
-    const compile_form = try std.fmt.allocPrint(testing.allocator, "(compile-file \"{s}\")", .{path});
+    const compile_form = try std.fmt.allocPrint(testing.allocator, "(namestring (compile-file \"{s}\"))", .{path});
     defer testing.allocator.free(compile_form);
     const fasl_v = try fx.evalStr(compile_form);
 
@@ -472,7 +469,7 @@ test "a binary fasl gives back what its source defines" {
     defer tmp.cleanup();
     const path = try writeTemp(&tmp, "cross.lisp", cross_source);
     defer testing.allocator.free(path);
-    const form = try std.fmt.allocPrint(testing.allocator, "(compile-file \"{s}\")", .{path});
+    const form = try std.fmt.allocPrint(testing.allocator, "(namestring (compile-file \"{s}\"))", .{path});
     defer testing.allocator.free(form);
     const fasl_path = try heap_mod.stringUtf8Alloc(testing.allocator, try fx.evalStr(form));
     defer testing.allocator.free(fasl_path);
@@ -510,7 +507,7 @@ test "the same source compiles to the bytes the aarch64 and x86_64 fixtures hold
     defer tmp.cleanup();
     const path = try writeTemp(&tmp, "cross.lisp", cross_source);
     defer testing.allocator.free(path);
-    const form = try std.fmt.allocPrint(testing.allocator, "(compile-file \"{s}\")", .{path});
+    const form = try std.fmt.allocPrint(testing.allocator, "(namestring (compile-file \"{s}\"))", .{path});
     defer testing.allocator.free(form);
     const fasl_path = try heap_mod.stringUtf8Alloc(testing.allocator, try fx.evalStr(form));
     defer testing.allocator.free(fasl_path);
@@ -591,7 +588,7 @@ test "a big-endian fasl is read with its bytes swapped" {
     defer testing.allocator.free(path);
     const form = try std.fmt.allocPrint(
         testing.allocator,
-        "(let ((cl::*%fasl-big-endian* t)) (compile-file \"{s}\"))",
+        "(let ((cl::*%fasl-big-endian* t)) (namestring (compile-file \"{s}\")))",
         .{path},
     );
     defer testing.allocator.free(form);
@@ -615,7 +612,7 @@ test "a literal the binary format has no tag for makes a text fasl" {
         \\(defun table-literal () #.(let ((h (make-hash-table))) (setf (gethash 1 h) :one) h))
     );
     defer testing.allocator.free(path);
-    const form = try std.fmt.allocPrint(testing.allocator, "(compile-file \"{s}\")", .{path});
+    const form = try std.fmt.allocPrint(testing.allocator, "(namestring (compile-file \"{s}\"))", .{path});
     defer testing.allocator.free(form);
     const fasl_path = try heap_mod.stringUtf8Alloc(testing.allocator, try fx.evalStr(form));
     defer testing.allocator.free(fasl_path);
@@ -633,7 +630,7 @@ test "a base string literal makes a text fasl" {
         \\(defun base-literal () #.(coerce "ab" 'base-string))
     );
     defer testing.allocator.free(path);
-    const form = try std.fmt.allocPrint(testing.allocator, "(compile-file \"{s}\")", .{path});
+    const form = try std.fmt.allocPrint(testing.allocator, "(namestring (compile-file \"{s}\"))", .{path});
     defer testing.allocator.free(form);
     const fasl_path = try heap_mod.stringUtf8Alloc(testing.allocator, try fx.evalStr(form));
     defer testing.allocator.free(fasl_path);
@@ -695,4 +692,183 @@ test "disassemble lists a typed loop with fixnum instructions as the golden file
     fx.aw.clearRetainingCapacity();
     _ = try fx.evalStr("(disassemble 'sum-below)");
     try testing.expectEqualStrings(@embedFile("../disassemble-golden/sum-below.expected"), fx.aw.written());
+}
+
+/// Whether `form`, with `{s}` replaced by the path of a file holding
+/// `data`, evaluates to t.
+fn expectTrueWithFile(data: []const u8, comptime form: []const u8) !void {
+    const fx = try newFx();
+    defer fx.deinit(testing.allocator);
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "file.lisp", .data = data });
+    const path = try std.fmt.allocPrint(testing.allocator, ".zig-cache/tmp/{s}/file.lisp", .{tmp.sub_path});
+    defer testing.allocator.free(path);
+    const source = try std.mem.replaceOwned(u8, testing.allocator, form, "{s}", path);
+    defer testing.allocator.free(source);
+    try testing.expect((try fx.evalStr(source)).equalsRaw(value.T));
+}
+
+test "compile-file returns the fasl truename and no warnings or failure" {
+    try expectTrueWithFile("(defun clean () 1)",
+        \\(multiple-value-bind (fasl warnings-p failure-p) (compile-file "{s}")
+        \\  (and (equal fasl (truename fasl)) (null warnings-p) (null failure-p)))
+    );
+}
+
+test "compile-file reports a style warning as a warning but not a failure" {
+    try expectTrueWithFile("(eval-when (:compile-toplevel) (warn 'style-warning))",
+        \\(multiple-value-bind (fasl warnings-p failure-p)
+        \\    (let ((*error-output* (make-broadcast-stream))) (compile-file "{s}"))
+        \\  (declare (ignore fasl))
+        \\  (and warnings-p (null failure-p)))
+    );
+}
+
+test "compile-file reports a warning as a failure" {
+    try expectTrueWithFile("(eval-when (:compile-toplevel) (warn \"compile-time warning\"))",
+        \\(multiple-value-bind (fasl warnings-p failure-p)
+        \\    (let ((*error-output* (make-broadcast-stream))) (compile-file "{s}"))
+        \\  (declare (ignore fasl))
+        \\  (and warnings-p failure-p t))
+    );
+}
+
+test "compile-file writes the fasl to the output file" {
+    try expectTrueWithFile("(defun output-file-function () :written)",
+        \\(let ((fasl (compile-file "{s}" :output-file "other.out")))
+        \\  (and (string= (file-namestring fasl) "other.out")
+        \\       (load fasl)
+        \\       (eq (output-file-function) :written)))
+    );
+}
+
+test "compile-file announces the file it compiles when verbose" {
+    try expectTrueWithFile("(defun verbose-function () 1)",
+        \\(let ((output (with-output-to-string (*standard-output*) (compile-file "{s}" :verbose t))))
+        \\  (and (search "; Compiling" output) t))
+    );
+}
+
+test "compile-file keeps the version of a pathname literal" {
+    try expectTrueWithFile("(defun versioned-pathname () '#.(make-pathname :name \"a\" :version :newest))",
+        \\(progn
+        \\  (load (compile-file "{s}"))
+        \\  (eq (pathname-version (versioned-pathname)) :newest))
+    );
+}
+
+test "compile-file-pathname merges the output file with the fasl name" {
+    const fx = try newFx();
+    defer fx.deinit(testing.allocator);
+    try testing.expect((try fx.evalStr(
+        \\(equal (namestring (compile-file-pathname "dir/source.lisp" :output-file "other.out"))
+        \\       "dir/other.out")
+    )).equalsRaw(value.T));
+}
+
+test "load announces the file it loads when verbose" {
+    try expectTrueWithFile("(defun loaded-verbosely () 1)",
+        \\(let ((output (with-output-to-string (*standard-output*) (load "{s}" :verbose t))))
+        \\  (and (search "; Loading" output) t))
+    );
+}
+
+test "load prints the value of each form when print is true" {
+    try expectTrueWithFile("(+ 40 2)",
+        \\(let ((output (with-output-to-string (*standard-output*) (load "{s}" :print t))))
+        \\  (and (search "42" output) t))
+    );
+}
+
+test "load binds the load pathname to a pathname" {
+    try expectTrueWithFile("(setq seen-load-pathname *load-pathname*)",
+        \\(progn
+        \\  (load "{s}")
+        \\  (equal seen-load-pathname (merge-pathnames "{s}")))
+    );
+}
+
+test "load reads the forms of a stream" {
+    const fx = try newFx();
+    defer fx.deinit(testing.allocator);
+    try testing.expect((try fx.evalStr(
+        \\(let ((output (with-output-to-string (*standard-output*)
+        \\                (with-input-from-string (stream "(defun from-stream () :read) (+ 1 2)")
+        \\                  (load stream :verbose t :print t)))))
+        \\  (and (search "; Loading" output) (search "3" output) (eq (from-stream) :read)))
+    )).equalsRaw(value.T));
+}
+
+test "load keeps the package and readtable a stream changes" {
+    const fx = try newFx();
+    defer fx.deinit(testing.allocator);
+    try testing.expect((try fx.evalStr(
+        \\(let ((before *package*))
+        \\  (with-input-from-string (stream "(in-package :keyword)")
+        \\    (load stream))
+        \\  (eq *package* before))
+    )).equalsRaw(value.T));
+}
+
+test "the load natives check their arguments" {
+    const fx = try newFx();
+    defer fx.deinit(testing.allocator);
+    try testing.expect((try fx.evalStr(
+        \\(flet ((type-error-p (thunk) (handler-case (progn (funcall thunk) nil) (type-error () t)))
+        \\       (program-error-p (thunk) (handler-case (progn (funcall thunk) nil) (program-error () t))))
+        \\  (and (type-error-p (lambda () (cl::%load-file 5 nil)))
+        \\       (program-error-p (lambda () (cl::%load-file "x")))
+        \\       (type-error-p (lambda () (cl::%resolve-load-path 5)))
+        \\       (program-error-p (lambda () (cl::%resolve-load-path)))
+        \\       (type-error-p (lambda () (cl::%compile-file "x" 5)))
+        \\       (program-error-p (lambda () (cl::%compile-file "x")))))
+    )).equalsRaw(value.T));
+}
+
+test "load-file signals a file error for a missing file" {
+    const fx = try newFx();
+    defer fx.deinit(testing.allocator);
+    try testing.expect((try fx.evalStr("(handler-case (cl::%load-file \"no-such-file.lisp\" nil) (file-error () t))")).equalsRaw(value.T));
+}
+
+test "resolve-load-path is nil for a missing file" {
+    const fx = try newFx();
+    defer fx.deinit(testing.allocator);
+    try testing.expect((try fx.evalStr("(cl::%resolve-load-path \"no-such-file.lisp\")")).equalsRaw(value.NIL));
+}
+
+test "the load natives fail without io" {
+    const fx = try newFx();
+    defer fx.deinit(testing.allocator);
+    fx.ev.io = null;
+    try testing.expectError(Error.FileError, fx.evalStr("(cl::%load-file \"x.lisp\" nil)"));
+    try testing.expectError(Error.FileError, fx.evalStr("(cl::%resolve-load-path \"x.lisp\")"));
+    try testing.expectError(Error.FileError, fx.evalStr("(cl::%compile-file \"x.lisp\" \"x.zfasl\")"));
+}
+
+test "load defines functions in the null lexical environment" {
+    try expectTrueWithFile("(defun loaded-in-null-environment () 1)",
+        \\(progn
+        \\  (let ((*package* *package*)) (load "{s}"))
+        \\  (cl::%bytecode-function-p (cl::%compile-function #'loaded-in-null-environment)))
+    );
+}
+
+test "compile-file defines compile-time functions in the null lexical environment" {
+    try expectTrueWithFile("(eval-when (:compile-toplevel) (defun compiled-in-null-environment () 1))",
+        \\(progn
+        \\  (compile-file "{s}")
+        \\  (cl::%bytecode-function-p (cl::%compile-function #'compiled-in-null-environment)))
+    );
+}
+
+test "compile-file-pathname keeps the directory the output file names" {
+    const fx = try newFx();
+    defer fx.deinit(testing.allocator);
+    try testing.expect((try fx.evalStr(
+        \\(equal (namestring (compile-file-pathname "dir/source.lisp" :output-file "out/other"))
+        \\       "out/other.zfasl")
+    )).equalsRaw(value.T));
 }

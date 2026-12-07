@@ -1369,6 +1369,13 @@ KEYS unless the first :allow-other-keys among them is true."
      ,@body))
 
 (defvar *load-print* nil)
+(defvar *load-verbose* nil)
+(defvar *load-pathname* nil)
+(defvar *load-truename* nil)
+(defvar *compile-print* nil)
+(defvar *compile-verbose* nil)
+(defvar *compile-file-pathname* nil)
+(defvar *compile-file-truename* nil)
 (defvar *modules* nil)
 
 ;; `time` reports how long its form took on *trace-output*, after the

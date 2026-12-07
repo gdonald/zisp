@@ -48,7 +48,7 @@ pub fn registerPathnames(ev: *Evaluator) !void {
     _ = try ev.defineNative("PATHNAME-TYPE", componentFn(.type_));
     _ = try ev.defineNative("PATHNAME-VERSION", componentFn(.version));
     _ = try ev.defineNative("WILD-PATHNAME-P", &wildPathnamePFn);
-    _ = try ev.defineNative("COMPILE-FILE-PATHNAME", &compileFilePathnameFn);
+    _ = try ev.defineNative("%COMPILE-FILE-PATHNAME", &compileFilePathnameFn);
     function.asFunction(try ev.defineNative("PARSE-NAMESTRING", &parseNamestringFn))
         .preserves_values = true;
     _ = try ev.defineNative("LOGICAL-PATHNAME", &logicalPathnameFn);

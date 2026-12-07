@@ -37,8 +37,9 @@ pub fn registerSystem(ev: *Evaluator) !void {
     _ = try ev.defineNative("FORMAT", &formatFn);
     _ = try ev.defineNative("%FORMAT-TAIL", &formatTailFn);
     if (fs.available) {
-        _ = try ev.defineNative("LOAD", &loadFn);
-        _ = try ev.defineNative("COMPILE-FILE", &compileFileFn);
+        _ = try ev.defineNative("%LOAD-FILE", &loadFileFn);
+        _ = try ev.defineNative("%RESOLVE-LOAD-PATH", &resolveLoadPathFn);
+        _ = try ev.defineNative("%COMPILE-FILE", &compileFileFn);
         _ = try ev.defineNative("TRUENAME", &truenameFn);
         _ = try ev.defineNative("PROBE-FILE", &probeFileFn);
         _ = try ev.defineNative("FILE-WRITE-DATE", &fileWriteDateFn);
@@ -51,20 +52,6 @@ pub fn registerSystem(ev: *Evaluator) !void {
     _ = try ev.defineNative("LISP-IMPLEMENTATION-VERSION", &lispVersionFn);
     _ = try ev.defineNative("%SOFTWARE-TYPE", &softwareTypeFn);
     _ = try ev.defineNative("EXIT", &quitFn);
-
-    // Bound to namestrings during load / compile-file, nil otherwise.
-    // Real pathname objects arrive with the pathname type.
-    for ([_][]const u8{
-        "*LOAD-PATHNAME*",
-        "*LOAD-TRUENAME*",
-        "*COMPILE-FILE-PATHNAME*",
-        "*COMPILE-FILE-TRUENAME*",
-    }) |n| {
-        const sym = try ev.interner.intern(n);
-        if (symbol_mod.symbol(sym).value_cell.equalsRaw(value.SPECIAL_UNBOUND)) {
-            symbol_mod.symbol(sym).value_cell = value.NIL;
-        }
-    }
 
     try installFeatures(ev);
 }
@@ -228,11 +215,31 @@ fn toStringFn(comptime escaping: Escaping) function.NativeFn {
 
 // --- load ---
 
-fn loadFn(p: *anyopaque, args: []const Value) Error!Value {
+/// `(%load-file namestring print)`: evaluate the file at `namestring`,
+/// printing the value of each form when `print` is true. `load` binds the
+/// load variables around it.
+fn loadFileFn(p: *anyopaque, args: []const Value) Error!Value {
+    const ev = evaluator(p);
+    if (args.len != 2) return Error.WrongArgCount;
+    if (!heap.isString(args[0])) return ev.typeMismatch(args[0], "STRING");
+    const io = ev.io orelse return Error.FileError;
+    const path = try heap.stringUtf8Alloc(ev.heap.allocator, args[0]);
+    const truename = truenameOf(ev, io, path) catch return pathnames.fileFailure(ev, args[0]);
+    defer ev.allocator.free(truename);
+    try loadFile(ev, path, truename, !args[1].equalsRaw(value.NIL));
+    return value.T;
+}
+
+/// `(%resolve-load-path namestring)`: the namestring of the file `load`
+/// reads for `namestring`, or nil when there is none.
+fn resolveLoadPathFn(p: *anyopaque, args: []const Value) Error!Value {
     const ev = evaluator(p);
     if (args.len != 1) return Error.WrongArgCount;
-    try loadPath(ev, try resolveLoadPath(ev, try pathnames.hostNamestring(ev, args[0])));
-    return value.T;
+    if (!heap.isString(args[0])) return ev.typeMismatch(args[0], "STRING");
+    const io = ev.io orelse return Error.FileError;
+    const path = try resolveLoadPath(ev, try heap.stringUtf8Alloc(ev.heap.allocator, args[0]));
+    _ = fs.modified(io, path) catch return value.NIL;
+    return ev.heap.allocString(path);
 }
 
 /// The file `load` reads for `path`. A name with a type, or one a file
@@ -251,26 +258,35 @@ fn resolveLoadPath(ev: *Evaluator, path: []const u8) Error![]const u8 {
     const fasl_stat = fs.modified(io, fasl) catch null;
     if (source_stat) |src| {
         const stale = if (fasl_stat) |compiled| src.nanoseconds > compiled.nanoseconds else true;
-        if (stale) _ = try compileFileFn(@ptrCast(ev), &.{try ev.heap.allocString(source)});
+        if (stale) {
+            const compile_file = symbol_mod.symbol(try ev.interner.intern("COMPILE-FILE")).function_cell;
+            _ = try ev.callFunction(compile_file, &.{try ev.heap.allocString(source)});
+        }
         return fasl;
     }
     if (fasl_stat != null) return fasl;
     return path;
 }
 
-/// Read and evaluate every form in the file at `path`. Used by the `load`
-/// builtin and by the driver's `--load` / `--script` handling. Binds
-/// `*load-pathname*` / `*load-truename*` to namestrings for the duration.
+/// Read and evaluate every form in the file at `path`, with
+/// `*load-pathname*` and `*load-truename*` bound to its pathname and
+/// truename. The driver's `--load` and `--script` handling use it.
 pub fn loadPath(ev: *Evaluator, path: []const u8) Error!void {
     const io = ev.io orelse return Error.FileError;
-    const source = try readFileAlloc(ev, io, path);
-    defer ev.allocator.free(source);
-
     const truename = truenameOf(ev, io, path) catch return Error.FileError;
     defer ev.allocator.free(truename);
 
     var bindings = try PathVarBindings.bind(ev, "*LOAD-PATHNAME*", "*LOAD-TRUENAME*", path, truename);
     defer bindings.restore();
+    try loadFile(ev, path, truename, false);
+}
+
+fn loadFile(ev: *Evaluator, path: []const u8, truename: []const u8, print: bool) Error!void {
+    const source = try readFileAlloc(ev, ev.io.?, path);
+    defer ev.allocator.free(source);
+
+    const chains = try enterNullLexicalEnvironment(ev);
+    defer ev.env.restoreChains(chains);
 
     // CLHS 24.1: `load` binds `*package*`, so an `in-package` in the file
     // does not leak into whatever loaded it.
@@ -286,7 +302,16 @@ pub fn loadPath(ev: *Evaluator, path: []const u8) Error!void {
         try ev.bindSpecial(try ev.interner.internExtension("*EVALUATOR-MODE*"), try ev.interner.internKeyword("COMPILE"));
     }
 
-    try evalSourceRecorded(ev, source, try ev.keepSourceName(truename));
+    var text = reader_mod.Source.init(source);
+    var rd = reader_mod.Reader.initFull(&text, ev.heap, ev.interner, try ev.sourcePositions(), try ev.keepSourceName(truename));
+    return evalForms(ev, &rd, print);
+}
+
+fn enterNullLexicalEnvironment(ev: *Evaluator) Error!usize {
+    const chains = try ev.env.saveChains();
+    ev.env.top_value = null;
+    ev.env.top_function = null;
+    return chains;
 }
 
 /// The first line of every fasl.
@@ -333,8 +358,6 @@ fn fileWriteDateFn(p: *anyopaque, args: []const Value) Error!Value {
     return Value.fromFixnum(seconds + UNIX_EPOCH_UNIVERSAL_TIME);
 }
 
-/// Saved global cells for a pathname/truename variable pair, rebound for
-/// the duration of a load or compile-file.
 /// The previous contents of the two variables `load` rebinds. A nested
 /// `load` collects while these are out of their symbols' cells, so they
 /// are pinned rather than held in the struct alone.
@@ -361,8 +384,8 @@ const PathVarBindings = struct {
         };
         try ev.pin(symbol_mod.symbol(p_sym).value_cell);
         try ev.pin(symbol_mod.symbol(t_sym).value_cell);
-        symbol_mod.symbol(p_sym).value_cell = try ev.heap.allocString(path);
-        symbol_mod.symbol(t_sym).value_cell = try ev.heap.allocString(truename);
+        symbol_mod.symbol(p_sym).value_cell = try pathnames.parsed(ev, path);
+        symbol_mod.symbol(t_sym).value_cell = try pathnames.parsed(ev, truename);
         return saved;
     }
 
@@ -378,18 +401,10 @@ const PathVarBindings = struct {
 pub fn evalSource(ev: *Evaluator, source: []const u8) Error!void {
     var text = reader_mod.Source.init(source);
     var rd = reader_mod.Reader.init(&text, ev.heap, ev.interner);
-    return evalForms(ev, &rd);
+    return evalForms(ev, &rd, false);
 }
 
-/// `evalSource` with where each form was read recorded under the name
-/// `file`, which a backtrace reports.
-pub fn evalSourceRecorded(ev: *Evaluator, source: []const u8, file: []const u8) Error!void {
-    var text = reader_mod.Source.init(source);
-    var rd = reader_mod.Reader.initFull(&text, ev.heap, ev.interner, try ev.sourcePositions(), file);
-    return evalForms(ev, &rd);
-}
-
-fn evalForms(ev: *Evaluator, rd: *reader_mod.Reader) Error!void {
+fn evalForms(ev: *Evaluator, rd: *reader_mod.Reader, print: bool) Error!void {
     while (true) {
         // Between top-level forms nothing but the evaluator's own state
         // holds a value, which is what makes a collection safe here.
@@ -401,7 +416,11 @@ fn evalForms(ev: *Evaluator, rd: *reader_mod.Reader) Error!void {
         var held = ev.heap.protect();
         defer held.close();
         try held.push(f);
-        _ = try ev.evalTopLevel(f);
+        const result = try ev.evalTopLevel(f);
+        if (print) {
+            try held.push(result);
+            _ = try ev.callFunction(symbol_mod.symbol(try ev.interner.intern("PRINT")).function_cell, &.{result});
+        }
     }
 }
 
@@ -528,31 +547,22 @@ pub fn compileSourceNamed(ev: *Evaluator, source: []const u8, file: []const u8, 
     }
 }
 
-/// `(compile-file "path" &key output-file ...)` — minimal compilation to a
-/// fasl that holds the load-time forms as readable source. Returns the
-/// fasl's namestring and no warnings or failure. The other keywords are
-/// accepted and say nothing this compiler acts on.
+/// `(%compile-file source-namestring fasl-namestring)`: minimal
+/// compilation of the source file into the fasl. `compile-file` binds the
+/// compile-file variables around it and answers its values.
 fn compileFileFn(p: *anyopaque, args: []const Value) Error!Value {
     const ev = evaluator(p);
-    if (args.len < 1 or args.len % 2 == 0) return Error.WrongArgCount;
-    const path = try pathnames.hostNamestring(ev, args[0]);
-    var output_file: ?[]const u8 = null;
-    var key_index: usize = 1;
-    while (key_index < args.len) : (key_index += 2) {
-        if (!args[key_index].isSymbol()) return Error.ProgramError;
-        if (std.mem.eql(u8, symbol_mod.symbol(args[key_index]).name, "OUTPUT-FILE") and
-            !args[key_index + 1].equalsRaw(value.NIL))
-        {
-            output_file = try pathnames.hostNamestring(ev, args[key_index + 1]);
-        }
-    }
+    if (args.len != 2) return Error.WrongArgCount;
+    for (args) |arg| if (!heap.isString(arg)) return ev.typeMismatch(arg, "STRING");
+    const path = try heap.stringUtf8Alloc(ev.heap.allocator, args[0]);
+    const fasl_path = try heap.stringUtf8Alloc(ev.heap.allocator, args[1]);
 
     const io = ev.io orelse return Error.FileError;
     const source = try readFileAlloc(ev, io, path);
     defer ev.allocator.free(source);
 
-    const truename = truenameOf(ev, io, path) catch return Error.FileError;
-    defer ev.allocator.free(truename);
+    const chains = try enterNullLexicalEnvironment(ev);
+    defer ev.env.restoreChains(chains);
 
     var load_forms: std.ArrayList(Value) = .empty;
     defer load_forms.deinit(ev.allocator);
@@ -564,26 +574,11 @@ fn compileFileFn(p: *anyopaque, args: []const Value) Error!Value {
         const outer_codes = ev.fasl_codes;
         ev.fasl_codes = &codes;
         defer ev.fasl_codes = outer_codes;
-        var bindings = try PathVarBindings.bind(
-            ev,
-            "*COMPILE-FILE-PATHNAME*",
-            "*COMPILE-FILE-TRUENAME*",
-            path,
-            truename,
-        );
-        defer bindings.restore();
-        // CLHS 24.1: compile-file binds `*package*`, so an `in-package` the
-        // file makes at compile time does not leak into its caller.
-        const saved_package = ev.interner.currentPackage();
-        defer ev.interner.setCurrentPackage(saved_package);
-        try compileSourceNamed(ev, source, truename, &load_forms);
+        try compileSourceNamed(ev, source, path, &load_forms);
     }
 
-    const fasl_path = if (output_file) |given| try ev.allocator.dupe(u8, given) else try pathnames.faslPathOf(ev.allocator, path);
-    defer ev.allocator.free(fasl_path);
     try writeBinaryOrTextFasl(ev, io, fasl_path, load_forms.items, codes.items);
-    const name = try ev.heap.allocString(fasl_path);
-    return ev.setValues(&.{ name, value.NIL, value.NIL });
+    return value.NIL;
 }
 
 /// The forms a fasl holds, with each literal object that has to be made
