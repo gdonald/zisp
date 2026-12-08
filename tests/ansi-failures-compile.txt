@@ -1,7 +1,0 @@
-;; The ansi-test tests zisp fails with MODE=compile, one name per line,
-;; read by rt as expected failures. A test failing that is not named here
-;; fails the run, and so does one named here that passes, so the list
-;; only shrinks.
-;; A keyword names a note whose tests are switched off.
-:NIL-VECTORS-ARE-STRINGS
-MISC.578

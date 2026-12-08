@@ -607,7 +607,7 @@ fn arrayType(ev: *Evaluator, v: Value, spec: Value, name: []const u8) Error!bool
     if (std.mem.eql(u8, name, "STRING")) {
         const size = nthArg(spec, 0);
         if (!size.isFixnum()) return true;
-        return heap.asString(v).len == @as(u64, @intCast(size.toFixnum()));
+        return dimensionAt(v, 0) == @as(u64, @intCast(size.toFixnum()));
     }
     const element = nthArg(spec, 0);
     if (hasArg(spec, 0) and !isWildcard(element)) {

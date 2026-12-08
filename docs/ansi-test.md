@@ -29,16 +29,10 @@ that loads every category's `load.lsp`, and runs every test with
 `regression-test:do-tests`. An error while the suite loads ends the run
 with the file it came from.
 
-`tests/ansi-failures.txt` names the tests that fail today, one per line,
-and the script hands it to `do-tests` as rt's expected failures. The run
-exits non-zero when a test fails that the file does not name, and when a
-test it names passes, so a fix removes its name from the file in the same
-change. `MODE=compile` reads `tests/ansi-failures-compile.txt` instead,
-since compiled and interpreted code fail different tests. A keyword in
-either file names a note whose tests are switched off. The script prints
-rt's summary of both, the count passed, and the
-count switched off by a note. CI does not run it: it runs the Zig test
-suite only, and the ansi-test suite is run locally.
+The run exits non-zero when any test fails. The script prints rt's
+summary with the name of each failing test, the count passed, and the
+count switched off by a note. GitHub CI runs the suite interpreted and
+with `MODE=compile` on every commit.
 
 `tests/run-ansi.sh <category>` runs one category the same way in a zisp
 of its own: `gclload1.lsp`, then that category's `load.lsp`, through

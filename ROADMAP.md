@@ -770,14 +770,14 @@ Every test the suite's own driver runs passes, interpreted and compiled. The per
   - [x] 11.6.1. `pathnames/`: 0 failures
   - [x] 11.6.2. `files/`: 0 failures
   - [x] 11.6.3. `streams/`: 0 failures, including broadcast, concatenated, echo, synonym and two-way streams, and binary streams of every element type
-- [ ] 11.7. The rest of the suite
-  - [ ] 11.7.1. `conditions/`, `objects/` and `iteration/` still have 0 failures in the full run, with their auxiliary files loaded by `gclload1.lsp`
-  - [ ] 11.7.2. `system-construction/`: 0 failures
-  - [ ] 11.7.3. `misc/`: 0 failures
-- [ ] 11.8. Hold the line
-  - [ ] 11.8.1. `tests/ansi-failures.txt` and `tests/ansi-failures-compile.txt` are empty, and the harness no longer reads them
-  - [ ] 11.8.2. `doit.lsp` reports no failures interpreted and with `MODE=compile`
-  - [ ] 11.8.3. GitHub CI runs the full suite on every commit, so a change that breaks an ansi-test fails CI
+- [x] 11.7. The rest of the suite
+  - [x] 11.7.1. `conditions/`, `objects/` and `iteration/` still have 0 failures in the full run, with their auxiliary files loaded by `gclload1.lsp`
+  - [x] 11.7.2. `system-construction/`: 0 failures
+  - [x] 11.7.3. `misc/`: 0 failures
+- [x] 11.8. Hold the line
+  - [x] 11.8.1. `tests/ansi-failures.txt` and `tests/ansi-failures-compile.txt` are empty, and the harness no longer reads them
+  - [x] 11.8.2. `doit.lsp` reports no failures interpreted and with `MODE=compile`
+  - [x] 11.8.3. GitHub CI runs the full suite on every commit, so a change that breaks an ansi-test fails CI
 
 ---
 

@@ -7,11 +7,6 @@ const harness_files = [_][]const u8{
     "tests/lisp/ansi-category.lisp",
 };
 
-const failures_files = [_][]const u8{
-    "tests/ansi-failures.txt",
-    "tests/ansi-failures-compile.txt",
-};
-
 const doc_path = "docs/ansi-test.md";
 const doc_heading = "## Notes switched off";
 const disable_call = "(rt::disable-note :";
@@ -41,13 +36,6 @@ fn harnessNotes(arena: std.mem.Allocator) !NoteSet {
         while (std.mem.indexOf(u8, rest, disable_call)) |start| {
             rest = rest[start + disable_call.len ..];
             try addNote(arena, &notes, rest[0..noteNameEnd(rest)]);
-        }
-    }
-    for (failures_files) |path| {
-        const source = try readRepoFile(arena, path);
-        var lines = std.mem.tokenizeScalar(u8, source, '\n');
-        while (lines.next()) |line| {
-            if (line.len > 1 and line[0] == ':') try addNote(arena, &notes, line[1 .. 1 + noteNameEnd(line[1..])]);
         }
     }
     return notes;

@@ -54,6 +54,12 @@ jobs:
       - name: no OS-facing std modules in the runtime, evaluator or reader
         run: "! grep -rnE 'std\\.(io|fs|os|process|time|http|net)' src/runtime/ src/eval/ src/reader/"
 
+      - name: ansi-test suite, interpreted
+        run: zig build ansi-test
+
+      - name: ansi-test suite, compiled
+        run: MODE=compile zig build ansi-test
+
       - name: corpora agree with SBCL
         run: |
           sudo apt-get update
