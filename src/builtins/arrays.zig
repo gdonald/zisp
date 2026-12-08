@@ -82,6 +82,7 @@ pub fn registerArrays(ev: *Evaluator) !void {
 pub fn elementTypeOf(ev: *Evaluator, spec: Value) Error!ElementType {
     const upgrade = ev.env.lookupFunction(try ev.interner.intern("UPGRADED-ARRAY-ELEMENT-TYPE"));
     const upgraded = if (upgrade) |f| try ev.callFunction(f, &.{spec}) else spec;
+    if (upgraded.equalsRaw(value.NIL)) return .nil;
     if (upgraded.isSymbol()) {
         const n = symbol_mod.symbol(upgraded).name;
         if (std.mem.eql(u8, n, "BIT")) return .bit;
@@ -96,6 +97,7 @@ pub fn elementTypeOf(ev: *Evaluator, spec: Value) Error!ElementType {
 fn elementTypeName(ev: *Evaluator, element_type: ElementType) Error!Value {
     return switch (element_type) {
         .t => value.T,
+        .nil => value.NIL,
         .character => ev.interner.intern("CHARACTER"),
         .base_char => ev.interner.intern("BASE-CHAR"),
         .bit => ev.interner.intern("BIT"),
@@ -109,6 +111,7 @@ fn elementTypeName(ev: *Evaluator, element_type: ElementType) Error!Value {
 fn checkElement(element_type: ElementType, element: Value) Error!void {
     switch (element_type) {
         .t => {},
+        .nil => return Error.TypeError,
         .character => if (element.tag() != .char) return Error.TypeError,
         .base_char => if (!isBaseChar(element)) return Error.TypeError,
         .bit => {
@@ -128,13 +131,14 @@ fn isBaseChar(element: Value) bool {
 
 /// Whether the string `v` can hold `element`.
 pub fn stringAccepts(v: Value, element: Value) bool {
+    if (heap.asString(v).nil_element) return false;
     if (heap.asString(v).base) return isBaseChar(element);
     return element.tag() == .char;
 }
 
 fn defaultElement(element_type: ElementType) Value {
     return switch (element_type) {
-        .t => value.NIL,
+        .t, .nil => value.NIL,
         .character, .base_char => Value.fromChar(' '),
         .bit, .unsigned_byte_8 => Value.fromFixnum(0),
     };
@@ -250,7 +254,7 @@ fn makeArrayFn(p: *anyopaque, args: []const Value) Error!Value {
 }
 
 fn isCharacterType(element_type: ElementType) bool {
-    return element_type == .character or element_type == .base_char;
+    return element_type == .character or element_type == .base_char or element_type == .nil;
 }
 
 /// A one-dimensional array of characters is a string, so it gets the
@@ -263,6 +267,7 @@ fn makeCharacterVector(ev: *Evaluator, size: usize, options: MakeArrayOptions) E
     const s = heap.asString(result);
     s.adjustable = options.adjustable;
     s.base = options.element_type == .base_char;
+    s.nil_element = options.element_type == .nil;
     @memset(s.allocated(), ' ');
 
     if (options.initial_element) |element| {
@@ -306,6 +311,7 @@ fn displacedString(
     s.capacity = size;
     s.adjustable = options.adjustable;
     s.base = options.element_type == .base_char;
+    s.nil_element = options.element_type == .nil;
     s.displaced_to = target;
     if (options.fill_pointer) |fp| {
         s.has_fill_pointer = true;
@@ -618,7 +624,7 @@ fn arrayTotalSizeFn(p: *anyopaque, args: []const Value) Error!Value {
 fn arrayElementTypeFn(p: *anyopaque, args: []const Value) Error!Value {
     const ev = evaluator(p);
     const v = try oneArg(args);
-    if (heap.isString(v)) return ev.interner.intern(if (heap.asString(v).base) "BASE-CHAR" else "CHARACTER");
+    if (heap.isString(v)) return elementTypeName(ev, heap.asString(v).elementType());
     return elementTypeName(ev, (try expectArray(ev, v)).element_type);
 }
 
@@ -895,7 +901,7 @@ fn adjustString(ev: *Evaluator, v: Value, sizes: []const usize, options: MakeArr
     const replaces_contents = options.displaced_to != null or options.initial_contents != null;
     if (!s.adjustable or replaces_contents) {
         var fresh = options;
-        fresh.element_type = if (s.base) .base_char else .character;
+        fresh.element_type = s.elementType();
         fresh.adjustable = s.adjustable;
         const result = try makeCharacterVector(ev, size, fresh);
         const r = heap.asString(result);

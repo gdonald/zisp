@@ -325,7 +325,7 @@ const Writer = struct {
                 const s = heap.asString(v);
                 try self.int(u8, @backingInt(Tag.string));
                 try self.int(u64, s.len);
-                try self.int(u8, @as(u8, @intFromBool(s.has_fill_pointer)) | (@as(u8, @intFromBool(s.adjustable)) << 1) | (@as(u8, @intFromBool(s.isDisplaced())) << 2) | (@as(u8, @intFromBool(s.base)) << 3));
+                try self.int(u8, @as(u8, @intFromBool(s.has_fill_pointer)) | (@as(u8, @intFromBool(s.adjustable)) << 1) | (@as(u8, @intFromBool(s.isDisplaced())) << 2) | (@as(u8, @intFromBool(s.base)) << 3) | (@as(u8, @intFromBool(s.nil_element)) << 4));
                 if (s.isDisplaced()) {
                     try self.ref(s.displaced_to);
                     try self.int(u64, s.displaced_offset);
@@ -839,6 +839,7 @@ fn makeObjects(l: *Loader, held: anytype) Error!void {
                 str.has_fill_pointer = flags & 1 != 0;
                 str.adjustable = flags & 2 != 0;
                 str.base = flags & 8 != 0;
+                str.nil_element = flags & 16 != 0;
                 break :blk s;
             },
             .symbol => blk: {
@@ -1041,6 +1042,7 @@ fn linkObjects(l: *Loader, held: anytype) Error!void {
                 s.displaced_to = to;
                 s.displaced_offset = offset;
                 s.base = flags & 8 != 0;
+                s.nil_element = flags & 16 != 0;
                 s.len = len;
                 s.capacity = len;
                 s.has_fill_pointer = flags & 1 != 0;

@@ -41,6 +41,7 @@
 (equalp (map '(vector * 4) #'+ #(1 2 3 4) #(6 6 6 6)) #(7 8 9 10))
 (equal (map '(simple-bit-vector 3) #'identity '(0 1 1)) #*011)
 (equal (concatenate '(string 6) "abc" "def") "abcdef")
+(equalp (concatenate '(array nil (*))) "")
 (equal (merge 'cons (list 1 3) (list 2) #'<) '(1 2 3))
 (typep (handler-case (make-sequence 'cons 0) (type-error (c) c)) 'type-error)
 (typep (handler-case (make-sequence '(vector * 4) 3) (type-error (c) c)) 'type-error)

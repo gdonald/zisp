@@ -30,15 +30,14 @@ that loads every category's `load.lsp`, and runs every test with
 with the file it came from.
 
 The run exits non-zero when any test fails. The script prints rt's
-summary with the name of each failing test, the count passed, and the
-count switched off by a note. GitHub CI runs the suite interpreted and
+summary with the name of each failing test and the count passed. Every
+note the suite tags tests with is on, so every test runs. GitHub CI runs the suite interpreted and
 with `MODE=compile` on every commit.
 
 `tests/run-ansi.sh <category>` runs one category the same way in a zisp
 of its own: `gclload1.lsp`, then that category's `load.lsp`, through
 `tests/lisp/ansi-category.lisp`. The categories are the 24 that
-`gclload2.lsp` loads, in its order. Both runs switch off the notes listed
-under "Notes switched off".
+`gclload2.lsp` loads, in its order.
 
 `zig build -Dansi-tests=true` folds the ansi-test run into the default
 build — useful for "run everything before I push" but too slow for
@@ -63,7 +62,7 @@ A slice is a driver at `tests/lisp/ansi-<name>.lisp` naming the files it
 wants. `tests/lisp/ansi-rt.lisp` brings the framework up ahead of it,
 with the suite's `universe.lsp` and `cl-symbol-names.lsp`, which the
 auxiliary files and many tests read. It also loads the suite's
-`notes.lsp` and switches off the notes listed under "Notes switched off".
+`notes.lsp`.
 
 `subtypep` is also compared with SBCL's, call by call:
 
@@ -95,16 +94,123 @@ tests/run-corpus-sbcl.sh tests/lisp/unwind-protect-corpus.lisp \
 
 A test the suite tags with a note runs only while the note is on. zisp
 switches a note off only where the standard permits the behavior the
-note's tests reject:
-
-- `:nil-vectors-are-strings`: an array of element type `nil` upgrades to
-  `bit` in zisp. CLHS 15.1.2.1 permits an upgraded element type that is
-  any supertype of the one asked for, and the STRING entry in CLHS 16.2
-  makes a string a vector specialized to `character` or a subtype of it,
-  so a `(vector nil)` stored as bits is not a string.
+note's tests reject, and lists it here. No note is switched off.
 
 `tests/ansi_notes_test.zig` fails when this list and the notes the
 harness files switch off differ.
+
+A `(vector nil)` is a string in zisp, as in CLISP: the STRING entry in
+CLHS 16.2 makes a string a specialized vector whose elements are of type
+`character` or a subtype of it, and `nil` is a subtype of `character`.
+Such a string holds no character, so storing one into it signals a
+`type-error`. It is not a `base-string`.
+
+## Comparing with SBCL and CLISP
+
+`tests/run-ansi-reference.sh` runs the whole suite under SBCL or CLISP
+with every note switched on and writes one `NAME pass` or `NAME fail`
+line per test. With `RESULTS` set, `tests/run-ansi-suite.sh` writes
+zisp's results in the same format.
+`tests/compare-ansi.sh` prints each test whose result differs, with `-`
+for a test an implementation did not run, and exits non-zero when a test
+fails in zisp that every reference passes.
+
+```sh
+tests/run-ansi-reference.sh sbcl            # zig-out/ansi-results/sbcl.txt
+tests/run-ansi-reference.sh clisp           # zig-out/ansi-results/clisp.txt
+RESULTS=zig-out/ansi-results/zisp.txt zig build ansi-test
+tests/compare-ansi.sh zig-out/ansi-results/zisp.txt \
+  zig-out/ansi-results/sbcl.txt zig-out/ansi-results/clisp.txt
+tests/run-compare-ansi-test.sh              # cases for compare-ansi.sh
+```
+
+GitHub CI runs all of these on every commit.
+
+CLISP cannot read the suite's `init.lsp`, whose CLISP settings name
+`cl-test:char-int.2`, a symbol `cl-test` does not export, so
+`tests/lisp/ansi-reference.lisp` loads `gclload1.lsp` and
+`gclload2.lsp` itself and applies the same settings. CLISP 2.49.92 dies
+with a bus error in `broadcast-stream-streams.3` during a whole-suite
+run, so that test is removed before a CLISP run.
+
+The tests tagged `:nil-vectors-are-strings`, run under zisp, SBCL 2.6.10
+and CLISP 2.49.92 with every note on:
+
+| Test | zisp | SBCL | CLISP |
+| ---- | ---- | ---- | ----- |
+| `BASE-STRING.5` | pass | pass | pass |
+| `BASE-STRING.6` | pass | pass | pass |
+| `CONCATENATE.31` | pass | pass | pass |
+| `CONCATENATE.32` | pass | pass | pass |
+| `COPY-SEQ.19` | pass | pass | pass |
+| `EQUAL.13` | pass | fail | pass |
+| `EQUAL.14` | pass | fail | pass |
+| `INTERN.3` | pass | fail | pass |
+| `MAKE-STRING-INPUT-STREAM.10` | pass | fail | pass |
+| `MAKE-STRING-OUTPUT-STREAM.11` | pass | pass | pass |
+| `MAKE-STRING-OUTPUT-STREAM.12` | pass | fail | pass |
+| `MAKE-STRING-OUTPUT-STREAM.4` | pass | pass | pass |
+| `MAKE-STRING.10` | pass | pass | pass |
+| `MAKE-SYMBOL.11` | pass | fail | pass |
+| `NSTRING-CAPITALIZE.12` | pass | fail | pass |
+| `NSTRING-DOWNCASE.11` | pass | fail | pass |
+| `NSTRING-UPCASE.11` | pass | fail | pass |
+| `PARSE-INTEGER.21` | pass | fail | pass |
+| `PPRINT-LOGICAL-BLOCK.7` | pass | fail | pass |
+| `PRINT.STRING.NIL.1` | pass | fail | pass |
+| `PRINT.STRING.NIL.2` | pass | fail | pass |
+| `READ-SEQUENCE.NIL-VECTOR.1` | pass | pass | pass |
+| `SIMPLE-BASE-STRING.10` | pass | pass | pass |
+| `SIMPLE-BASE-STRING.11` | pass | pass | pass |
+| `SIMPLE-BASE-STRING.9` | pass | pass | pass |
+| `SIMPLE-STRING-IS-NOT-SIMPLE-1D-ARRAY-OF-CHARACTER.1` | pass | pass | pass |
+| `SIMPLE-STRING-IS-NOT-SIMPLE-1D-ARRAY-OF-CHARACTER.3` | pass | pass | pass |
+| `SIMPLE-STRING-IS-NOT-SIMPLE-1D-ARRAY-OF-CHARACTER.5` | pass | pass | pass |
+| `SIMPLE-STRING-P.8` | pass | fail | pass |
+| `SIMPLE-STRING-P.9` | pass | fail | pass |
+| `SIMPLE-STRING.10` | pass | pass | pass |
+| `SIMPLE-STRING.11` | pass | fail | pass |
+| `SIMPLE-STRING.12` | pass | fail | pass |
+| `SIMPLE-STRING.13` | pass | fail | pass |
+| `SIMPLE-STRING.8` | pass | pass | pass |
+| `SIMPLE-STRING.9` | pass | pass | pass |
+| `STRING-CAPITALIZE.11` | pass | fail | pass |
+| `STRING-DOWNCASE.11` | pass | fail | pass |
+| `STRING-EQUAL.NIL-ARRAY.1` | pass | fail | pass |
+| `STRING-GREATERP.NIL-ARRAY.1` | pass | fail | pass |
+| `STRING-IS-NOT-VECTOR-OF-CHARACTER.1` | pass | pass | pass |
+| `STRING-IS-NOT-VECTOR-OF-CHARACTER.3` | pass | pass | pass |
+| `STRING-IS-NOT-VECTOR-OF-CHARACTER.5` | pass | pass | pass |
+| `STRING-LEFT-TRIM.20` | pass | fail | pass |
+| `STRING-LEFT-TRIM.21` | pass | pass | pass |
+| `STRING-LESSP.NIL-ARRAY.1` | pass | fail | pass |
+| `STRING-NOT-EQUAL.NIL-ARRAY.1` | pass | fail | pass |
+| `STRING-NOT-GREATERP.NIL-ARRAY.1` | pass | fail | pass |
+| `STRING-NOT-LESSP.NIL-ARRAY.1` | pass | fail | pass |
+| `STRING-RIGHT-TRIM.20` | pass | fail | pass |
+| `STRING-RIGHT-TRIM.21` | pass | pass | pass |
+| `STRING-TRIM.20` | pass | fail | pass |
+| `STRING-TRIM.21` | pass | pass | pass |
+| `STRING-UPCASE.11` | pass | fail | pass |
+| `STRING.10` | pass | fail | pass |
+| `STRING.12` | pass | fail | pass |
+| `STRING.13` | pass | fail | pass |
+| `STRING.8` | pass | fail | pass |
+| `STRING.9` | pass | fail | pass |
+| `STRING/=.NIL-ARRAY.1` | pass | fail | pass |
+| `STRING<.NIL-ARRAY.1` | pass | fail | pass |
+| `STRING<=.NIL-ARRAY.1` | pass | fail | pass |
+| `STRING=.NIL-ARRAY.1` | pass | fail | pass |
+| `STRING>.NIL-ARRAY.1` | pass | fail | pass |
+| `STRING>=.NIL-ARRAY.1` | pass | fail | pass |
+| `STRINGP.10` | pass | fail | pass |
+| `STRINGP.9` | pass | fail | pass |
+| `SXHASH.8` | pass | fail | pass |
+| `WITH-INPUT-FROM-STRING.10` | pass | fail | pass |
+| `WITH-OUTPUT-TO-STRING.4` | pass | pass | pass |
+| `WITH-OUTPUT-TO-STRING.9` | pass | pass | pass |
+| `WRITE-LINE.2` | pass | fail | pass |
+| `WRITE-STRING.2` | pass | fail | pass |
 
 ## Layout
 

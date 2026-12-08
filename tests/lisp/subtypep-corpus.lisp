@@ -103,6 +103,7 @@
 (equal (answer '(array nil) '(array t)) '(nil t))
 (equal (answer '(array nil) 'array) '(t t))
 (eq (upgraded-array-element-type 'fixnum) t)
+(eq (upgraded-array-element-type nil) (array-element-type (make-array 0 :element-type nil)))
 
 ;; --- functions ---
 

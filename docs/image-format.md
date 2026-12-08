@@ -97,7 +97,7 @@ value carries.
 | 5 | double float | its bits |
 | 6 | complex | real part, imaginary part |
 | 7 | character | code point |
-| 8 | string | length, capacity, flags (fill pointer, adjustable), code points; or, when displaced, the string it is displaced to and the offset |
+| 8 | string | length, capacity, flags (fill pointer, adjustable, displaced, base characters, element type `nil`), code points; or, when displaced, the string it is displaced to and the offset |
 | 9 | symbol | home package index or `0xFFFFFFFF`, name as a length and UTF-8 bytes, flags (special, constant, name only), then value, function and property list unless the flags say name only |
 | 10 | cons | car, cdr |
 | 11 | array | element type, rank, dimensions, flags (fill pointer, adjustable), fill pointer, then either the array it is displaced to and the offset, or its elements |

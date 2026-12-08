@@ -65,6 +65,9 @@
      (typep '(1 . a) '(cons integer *)))
 (and (typep #(1 2) '(vector t 2)) (not (typep #(1 2) '(vector t 3))))
 (and (typep "abc" '(string 3)) (not (typep "abc" '(string 4))))
+;; A string of element type nil is an empty base string.
+(let ((empty (make-string 0 :element-type nil)))
+  (and (stringp empty) (equal empty "") (eq (array-element-type empty) 'base-char)))
 ;; A string's size is its dimension, not its fill pointer.
 (let ((filled (make-array 1 :element-type 'base-char :fill-pointer 0)))
   (and (typep filled '(string 1)) (not (typep filled '(string 0)))))

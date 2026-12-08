@@ -99,8 +99,12 @@ fn makeStringFn(p: *anyopaque, args: []const Value) Error!Value {
     const fill: u32 = if (given[0]) |v| try charCode(v) else ' ';
     var base = false;
     if (given[1]) |v| {
-        if (!isCharacterType(v)) return Error.TypeError;
-        base = !std.mem.eql(u8, symbol_mod.symbol(v).name, "CHARACTER");
+        if (v.equalsRaw(value.NIL)) {
+            base = true;
+        } else {
+            if (!isCharacterType(v)) return Error.TypeError;
+            base = !std.mem.eql(u8, symbol_mod.symbol(v).name, "CHARACTER");
+        }
     }
 
     const result = try ev.heap.allocStringUninitialized(size);
@@ -168,7 +172,7 @@ fn setCharFn(p: *anyopaque, args: []const Value) Error!Value {
     if (args.len != 3) return Error.WrongArgCount;
     const chars = try storageOf(args[0]);
     const code = try charCode(args[2]);
-    if (code > 0xFF and heap.asString(args[0]).base) return Error.TypeError;
+    if (heap.asString(args[0]).nil_element or (code > 0xFF and heap.asString(args[0]).base)) return Error.TypeError;
     chars[try indexInto(chars, args[1])] = code;
     return args[2];
 }

@@ -579,6 +579,29 @@ test "a multi-dimensional base-char array holds base characters" {
     try fx.expectErr(Error.TypeError, "(setf (aref (make-array '(2 2) :element-type 'base-char) 0 0) (code-char 955))");
 }
 
+test "an array of element type nil reports nil and holds no element" {
+    const fx = try newFx();
+    defer fx.deinit(testing.allocator);
+    try fx.expectT("(null (array-element-type (make-array '(2 3) :element-type nil)))");
+    try fx.expectT("(typep (make-array 0 :element-type nil) '(vector nil 0))");
+    try fx.expectNil("(typep (make-array 0) '(vector nil))");
+    try fx.expectErr(Error.TypeError, "(setf (aref (make-array '(1 1) :element-type nil) 0 0) 1)");
+}
+
+test "a vector of element type nil is a string that holds no character" {
+    const fx = try newFx();
+    defer fx.deinit(testing.allocator);
+    try fx.expectT("(let ((s (make-array 3 :element-type nil))) (and (stringp s) (simple-string-p s) (null (array-element-type s)) (not (typep s 'base-string))))");
+    try fx.expectT("(subtypep '(array nil (*)) 'string)");
+    try fx.expectT("(equal (multiple-value-list (subtypep '(array nil (*)) 'base-string)) '(nil t))");
+    try fx.expectNil("(typep (make-array 1 :element-type nil) '(vector character))");
+    try fx.expectErr(Error.TypeError, "(setf (char (make-array 1 :element-type nil) 0) #\\a)");
+    try fx.expectErr(Error.TypeError, "(make-array 1 :element-type nil :initial-element #\\a)");
+    try fx.expectT("(null (array-element-type (copy-seq (make-array 0 :element-type nil))))");
+    try fx.expectT("(null (array-element-type (make-array 1 :element-type nil :displaced-to (make-array 2 :element-type nil))))");
+    try fx.expectT("(null (array-element-type (adjust-array (make-array 1 :element-type nil) 2)))");
+}
+
 test "an array type with an explicit empty dimension list is rank zero" {
     const fx = try newFx();
     defer fx.deinit(testing.allocator);

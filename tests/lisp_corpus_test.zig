@@ -211,7 +211,7 @@ test "list and plist corpus" {
 
 test "sequence corpus" {
     const checked = try runCorpus("sequence", @embedFile("lisp/sequence-corpus.lisp"));
-    try testing.expectEqual(@as(u32, 55), checked);
+    try testing.expectEqual(@as(u32, 56), checked);
 }
 
 test "handler-case corpus" {
@@ -296,7 +296,7 @@ test "function body corpus" {
 
 test "subtypep corpus" {
     const checked = try runCorpus("subtypep", @embedFile("lisp/subtypep-corpus.lisp"));
-    try testing.expectEqual(@as(u32, 161), checked);
+    try testing.expectEqual(@as(u32, 162), checked);
 }
 
 test "unwind-protect corpus" {

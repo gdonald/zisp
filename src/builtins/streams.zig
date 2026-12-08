@@ -301,6 +301,7 @@ fn streamElementType(ev: *Evaluator, s: *Stream) Error!Value {
         else => switch (s.element) {
             .character => ev.interner.intern("CHARACTER"),
             .base_char => ev.interner.intern("BASE-CHAR"),
+            .nil => value.NIL,
             .unsigned_byte, .signed_byte => elementType(ev, s),
         },
     };
@@ -1184,7 +1185,7 @@ fn writeElement(ev: *Evaluator, s: *Stream, element: Value) Error!void {
 
 fn elementWidth(s: *const Stream) usize {
     return switch (s.element) {
-        .character, .base_char => 1,
+        .character, .base_char, .nil => 1,
         .unsigned_byte, .signed_byte => (@as(usize, s.byte_bits) + 7) / 8,
     };
 }
@@ -1295,7 +1296,11 @@ fn makeStringOutputStreamFn(p: *anyopaque, args: []const Value) Error!Value {
     const keys = try keywordArgs(&.{"ELEMENT-TYPE"}, ev, args);
     var stream = emptyStream(.string, .output);
     if (keys[0]) |element_type| {
-        if (try arrays.elementTypeOf(ev, element_type) == .base_char) stream.element = .base_char;
+        switch (try arrays.elementTypeOf(ev, element_type)) {
+            .base_char => stream.element = .base_char,
+            .nil => stream.element = .nil,
+            else => {},
+        }
     }
     return ev.heap.allocStream(stream);
 }
@@ -1318,6 +1323,7 @@ fn getOutputStreamStringFn(p: *anyopaque, args: []const Value) Error!Value {
     if (s.kind != .string) return Error.TypeError;
     const text = try ev.heap.allocString(s.output.items);
     heap.asString(text).base = s.element == .base_char;
+    heap.asString(text).nil_element = s.element == .nil;
     s.output.clearRetainingCapacity();
     s.write_position = 0;
     return text;

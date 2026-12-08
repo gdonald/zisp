@@ -602,6 +602,14 @@ test "a base-char string output stream returns a base string" {
     try fx.expectNil("(typep (get-output-stream-string (make-string-output-stream :allow-other-keys t)) 'base-string)");
 }
 
+test "a string output stream of element type nil returns a string of element type nil" {
+    const fx = try newFx();
+    defer fx.deinit(testing.allocator);
+    try fx.expectT("(null (stream-element-type (make-string-output-stream :element-type nil)))");
+    try fx.expectT("(null (array-element-type (get-output-stream-string (make-string-output-stream :element-type nil))))");
+    try fx.expectT("(eql (file-position (make-string-output-stream :element-type nil)) 0)");
+}
+
 // --- integer elements of any width ---
 
 test "an integer element type opens as the smallest byte that holds it" {

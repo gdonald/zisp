@@ -82,8 +82,10 @@ type when it is `*`. SIMPLE is :simple, :any or :not-simple."
     result))
 
 (defun %string-kinds (simple)
-  "The kinds holding strings, of characters or of base characters."
-  (append (%array-kinds-of 'character simple) (%array-kinds-of 'base-char simple)))
+  "The kinds holding strings: vectors of characters, of base characters,
+or of element type nil."
+  (append (%array-kinds-of 'character simple) (%array-kinds-of 'base-char simple)
+          (%array-kinds-of nil simple)))
 
 ;;; --- interval refinements ---
 ;;;

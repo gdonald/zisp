@@ -2859,19 +2859,27 @@ finds under NAME after it was renamed is not, and a new class is made."
   (or (typep object 'standard-object)
       (typep object 'structure-object)
       (typep object 'condition)
-      (and (pathnamep object) (pathname-version object))))
+      (and (pathnamep object) (pathname-version object))
+      (and (arrayp object) (null (array-element-type object)))))
 
 (defun %load-form (object)
   "The creation and initialization forms of OBJECT. A pathname's version
-does not print, so the pathname is made from its components."
-  (if (pathnamep object)
-      `(make-pathname :host ',(pathname-host object)
-                      :device ',(pathname-device object)
-                      :directory ',(pathname-directory object)
-                      :name ',(pathname-name object)
-                      :type ',(pathname-type object)
-                      :version ',(pathname-version object))
-      (make-load-form object)))
+does not print, so the pathname is made from its components. An array of
+element type nil prints as one of element type t, and holds no elements,
+so it is made from its shape."
+  (cond ((pathnamep object)
+         `(make-pathname :host ',(pathname-host object)
+                         :device ',(pathname-device object)
+                         :directory ',(pathname-directory object)
+                         :name ',(pathname-name object)
+                         :type ',(pathname-type object)
+                         :version ',(pathname-version object)))
+        ((arrayp object)
+         `(make-array ',(array-dimensions object) :element-type nil
+                      :adjustable ',(adjustable-array-p object)
+                      :fill-pointer ',(and (array-has-fill-pointer-p object)
+                                           (fill-pointer object))))
+        (t (make-load-form object))))
 
 (defun %tree-contains-p (tree object)
   (let ((seen (make-hash-table :test #'eq)))

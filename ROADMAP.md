@@ -781,6 +781,24 @@ Every test the suite's own driver runs passes, interpreted and compiled. The per
 
 ---
 
+Phase 12: Compare ansi-test Results with SBCL and CLISP
+
+zisp passes every test the suite runs with `:nil-vectors-are-strings` switched off. This phase runs the same suite under SBCL and CLISP and compares results test by test, including the 73 tests that note switches off.
+
+- [x] 12.1. Run the suite under the reference implementations
+  - [x] 12.1.1. `tests/run-ansi-reference.sh sbcl` runs `doit.lsp` under SBCL in a fasl-free copy of the suite, with no notes switched off, and writes every test name with `pass` or `fail` to a results file. Acceptance: the file has one line per test, and its count equals the count SBCL's rt reports
+  - [x] 12.1.2. `tests/run-ansi-reference.sh clisp` does the same under CLISP
+  - [x] 12.1.3. `tests/run-ansi-suite.sh` writes zisp's results in the same format, interpreted and with `MODE=compile`, with a run that has no notes switched off
+- [x] 12.2. Compare
+  - [x] 12.2.1. `tests/compare-ansi.sh` reads the results files and lists each test whose result differs between zisp and SBCL or CLISP. Acceptance: on a results file edited to flip one test, it names that test
+  - [x] 12.2.2. `docs/ansi-test.md` has a table of the 73 `:nil-vectors-are-strings` tests with the result of each under zisp, SBCL and CLISP
+  - [x] 12.2.3. Each test SBCL or CLISP passes that zisp fails is fixed in zisp, or listed in `docs/ansi-test.md` with the CLHS section that permits zisp's behavior
+- [ ] 12.3. CI
+  - [ ] 12.3.1. GitHub CI installs SBCL and CLISP on the ubuntu runner and runs the comparison on every commit
+  - [ ] 12.3.2. A test that SBCL and CLISP both pass and zisp fails fails CI
+
+---
+
 Compliance Tracking
 
 The ansi-test suite is roughly 720 `.lsp` files across 22 category directories. Per-phase targets, grounded in which categories are expected to pass:

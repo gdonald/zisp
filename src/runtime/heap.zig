@@ -75,10 +75,17 @@ pub const HeapString = extern struct {
     adjustable: bool,
     /// Holds only base characters, which makes it a `base-string`.
     base: bool = false,
-    _pad: [5]u8 = @splat(0),
+    /// Made with element type `nil`, so it holds no character.
+    nil_element: bool = false,
+    _pad: [4]u8 = @splat(0),
 
     pub fn isDisplaced(self: *const HeapString) bool {
         return self.displaced_to.raw != 0;
+    }
+
+    pub fn elementType(self: *const HeapString) ElementType {
+        if (self.nil_element) return .nil;
+        return if (self.base) .base_char else .character;
     }
 
     /// Where the characters start, following any chain of displacement.
@@ -133,7 +140,7 @@ pub const HeapRatio = extern struct {
 /// What an array's elements are constrained to. Storage is a `Value` slot
 /// per element whatever the type; the tag restricts what may be written
 /// and is what `array-element-type` reports.
-pub const ElementType = enum(u8) { t = 0, character = 1, bit = 2, unsigned_byte_8 = 3, base_char = 4 };
+pub const ElementType = enum(u8) { t = 0, character = 1, bit = 2, unsigned_byte_8 = 3, base_char = 4, nil = 5 };
 
 /// Array of any rank, including vectors. Dimensions and elements are held
 /// indirectly so `adjust-array` can resize either without moving the
@@ -182,7 +189,7 @@ pub const StreamKind = enum(u8) { file, string, console, pretty, two_way, broadc
 pub const StreamDirection = enum(u8) { input, output, io, probe };
 
 /// What a stream's elements are. An integer element is `byte_bits` wide.
-pub const StreamElement = enum(u8) { character, unsigned_byte, signed_byte, base_char };
+pub const StreamElement = enum(u8) { character, unsigned_byte, signed_byte, base_char, nil };
 
 /// How characters are encoded in a file stream's bytes.
 pub const ExternalFormat = enum(u8) { utf8, latin1 };

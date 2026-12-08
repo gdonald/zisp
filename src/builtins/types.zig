@@ -653,19 +653,16 @@ fn isWildcard(v: Value) bool {
 fn elementTypeMatches(ev: *Evaluator, v: Value, given: Value) Error!bool {
     const upgrade = ev.env.lookupFunction(try ev.interner.intern("UPGRADED-ARRAY-ELEMENT-TYPE"));
     const spec = if (upgrade) |f| try ev.callFunction(f, &.{given}) else given;
-    const actual = if (heap.isString(v))
-        try ev.interner.intern(if (heap.asString(v).base) "BASE-CHAR" else "CHARACTER")
-    else switch (heap.asArray(v).element_type) {
+    const element_type = if (heap.isString(v)) heap.asString(v).elementType() else heap.asArray(v).element_type;
+    const actual = switch (element_type) {
         .t => value.T,
+        .nil => value.NIL,
         .character => try ev.interner.intern("CHARACTER"),
         .base_char => try ev.interner.intern("BASE-CHAR"),
         .bit => try ev.interner.intern("BIT"),
-        .unsigned_byte_8 => value.NIL,
+        // The byte element type is a compound specifier, compared by its head.
+        .unsigned_byte_8 => return spec.isCons() and std.mem.eql(u8, headName(spec) orelse "", "UNSIGNED-BYTE"),
     };
-    if (actual.equalsRaw(value.NIL)) {
-        // The byte element type is a compound specifier, compared as text.
-        return spec.isCons() and std.mem.eql(u8, headName(spec) orelse "", "UNSIGNED-BYTE");
-    }
     return equality.equal(actual, spec);
 }
 

@@ -17,8 +17,6 @@
 (when *load-pathname*
   (mapc #'regression-test:rem-test '(cl-test::load-pathname.1 cl-test::load-truename.1)))
 
-(rt::disable-note :nil-vectors-are-strings)
-
 (regression-test:do-tests)
 (format t "~&ANSI-RT ~A ~D ~D ~D~%"
         cl-user::*ansi-category*

@@ -55,7 +55,7 @@ jobs:
         run: "! grep -rnE 'std\\.(io|fs|os|process|time|http|net)' src/runtime/ src/eval/ src/reader/"
 
       - name: ansi-test suite, interpreted
-        run: zig build ansi-test
+        run: RESULTS=zig-out/ansi-results/zisp.txt zig build ansi-test
 
       - name: ansi-test suite, compiled
         run: MODE=compile zig build ansi-test
@@ -63,9 +63,23 @@ jobs:
       - name: corpora agree with SBCL
         run: |
           sudo apt-get update
-          sudo apt-get install -y sbcl
+          sudo apt-get install -y sbcl clisp
           tests/run-corpus-sbcl.sh tests/lisp/unwind-protect-corpus.lisp \
             tests/lisp/init-protocol.lisp tests/lisp/loop-corpus.lisp
+
+      - name: compare-ansi.sh cases
+        run: tests/run-compare-ansi-test.sh
+
+      - name: ansi-test results under SBCL
+        run: tests/run-ansi-reference.sh sbcl
+
+      - name: ansi-test results under CLISP
+        run: tests/run-ansi-reference.sh clisp
+
+      - name: no ansi-test passes in SBCL and CLISP and fails in zisp
+        run: |
+          tests/compare-ansi.sh zig-out/ansi-results/zisp.txt \
+            zig-out/ansi-results/sbcl.txt zig-out/ansi-results/clisp.txt
 
   test-macos:
     if: github.event.context == 'continuous-integration/jenkins/branch' && github.event.state == 'success'

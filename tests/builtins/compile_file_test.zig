@@ -639,6 +639,28 @@ test "a base string literal makes a text fasl" {
     try testing.expect(std.mem.startsWith(u8, bytes, ";; zisp fasl"));
 }
 
+test "a vector literal of element type nil makes a text fasl that loads it back" {
+    const fx = try newFx();
+    defer fx.deinit(testing.allocator);
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try writeTemp(&tmp, "nil-vector.lisp",
+        \\(defun nil-vector-literal () #.(make-array 0 :element-type nil))
+    );
+    defer testing.allocator.free(path);
+    const form = try std.fmt.allocPrint(testing.allocator, "(namestring (compile-file \"{s}\"))", .{path});
+    defer testing.allocator.free(form);
+    const fasl_path = try heap_mod.stringUtf8Alloc(testing.allocator, try fx.evalStr(form));
+    defer testing.allocator.free(fasl_path);
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, fasl_path, testing.allocator, .unlimited);
+    defer testing.allocator.free(bytes);
+    try testing.expect(std.mem.startsWith(u8, bytes, ";; zisp fasl"));
+    const load = try loadForm(fasl_path);
+    defer testing.allocator.free(load);
+    _ = try fx.evalStr(load);
+    try testing.expect((try fx.evalStr("(null (array-element-type (nil-vector-literal)))")).equalsRaw(value.T));
+}
+
 test "loading a name with no type compiles the source when it is newer than its fasl" {
     const fx = try newFx();
     defer fx.deinit(testing.allocator);

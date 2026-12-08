@@ -33,11 +33,8 @@ ansi-test's own `compile-and-load` does through `merge-pathnames`."
 
 (load "auxiliary/ansi-aux-macros.lsp")
 
-;; The notes a test can be tagged with. An array zisp is asked to make of
-;; element type `nil` upgrades to `bit`, so no `(vector nil)` is a string,
-;; and the tests that assume one is are switched off.
+;; The notes a test can be tagged with.
 (load "notes.lsp")
-(rt::disable-note :nil-vectors-are-strings)
 
 (load "universe.lsp")
 (load "cl-symbol-names.lsp")

@@ -65,6 +65,8 @@ const session =
     \\(defparameter *image-test-value* (list 1 "two" 3.5 (expt 2 70)))
     \\(defparameter *image-test-base* (make-array 3 :element-type 'base-char :initial-contents "abc"))
     \\(defparameter *image-test-view* (make-array 2 :element-type 'base-char :displaced-to *image-test-base* :displaced-index-offset 1))
+    \\(defparameter *image-test-nil* (make-array 2 :element-type nil))
+    \\(defparameter *image-test-nil-view* (make-array 1 :element-type nil :displaced-to *image-test-nil*))
     \\(defclass image-test-shape () ((sides :initarg :sides :reader image-test-sides)))
     \\(defgeneric image-test-describe (shape))
     \\(defmethod image-test-describe ((shape image-test-shape))
@@ -101,6 +103,9 @@ test "an image of a session starts a session where its definitions work" {
     try testing.expect((try fx.evalStr(
         \\(and (typep *image-test-base* 'base-string) (typep *image-test-view* 'base-string)
         \\     (equal *image-test-view* "bc"))
+    )).equalsRaw(value.T));
+    try testing.expect((try fx.evalStr(
+        \\(and (null (array-element-type *image-test-nil*)) (null (array-element-type *image-test-nil-view*)))
     )).equalsRaw(value.T));
     try testing.expectEqual(@as(i64, 2), (try fx.evalStr("(image-test-count)")).toFixnum());
     try testing.expect((try fx.evalStr("(equal (loop for i below 3 collect (* i i)) '(0 1 4))")).equalsRaw(value.T));

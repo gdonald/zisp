@@ -72,7 +72,6 @@ test "the notes the ansi-test harness switches off are the notes docs/ansi-test.
     const switched_off = try harnessNotes(arena);
     const documented = try documentedNotes(arena);
 
-    try testing.expect(switched_off.count() > 0);
     try expectSameNotes(switched_off, documented);
     try expectSameNotes(documented, switched_off);
 }
