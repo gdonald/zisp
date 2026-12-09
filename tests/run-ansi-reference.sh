@@ -59,7 +59,7 @@ case "$LISP" in
     ;;
 esac
 
-summary="$(grep -E 'failures? with .* out of [0-9]+ tests?\.' "$LOG" | tail -n1 || true)"
+summary="$(grep -aE 'failures? with .* out of [0-9]+ tests?\.' "$LOG" | tail -n1 || true)"
 if [[ -z "$summary" || ! -f "$RESULTS" ]]; then
   tail -n 20 "$LOG"
   die "$LISP stopped before it reported (exit $status)"
