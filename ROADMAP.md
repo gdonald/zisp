@@ -793,9 +793,9 @@ zisp passes every test the suite runs with `:nil-vectors-are-strings` switched o
   - [x] 12.2.1. `tests/compare-ansi.sh` reads the results files and lists each test whose result differs between zisp and SBCL or CLISP. Acceptance: on a results file edited to flip one test, it names that test
   - [x] 12.2.2. `docs/ansi-test.md` has a table of the 73 `:nil-vectors-are-strings` tests with the result of each under zisp, SBCL and CLISP
   - [x] 12.2.3. Each test SBCL or CLISP passes that zisp fails is fixed in zisp, or listed in `docs/ansi-test.md` with the CLHS section that permits zisp's behavior
-- [ ] 12.3. CI
-  - [ ] 12.3.1. GitHub CI installs SBCL and CLISP on the ubuntu runner and runs the comparison on every commit
-  - [ ] 12.3.2. A test that SBCL and CLISP both pass and zisp fails fails CI
+- [x] 12.3. CI
+  - [x] 12.3.1. GitHub CI installs SBCL and CLISP on the ubuntu runner and runs the comparison on every commit
+  - [x] 12.3.2. A test that SBCL and CLISP both pass and zisp fails fails CI
 
 ---
 
