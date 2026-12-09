@@ -336,6 +336,15 @@ test "the bitwise operations reach into bignums" {
     try fx.expectPrints("(logxor 1152921504606846976 1)", "1152921504606846977");
 }
 
+test "logior of a fixnum and a negative bignum keeps the bignum's high limbs" {
+    const fx = try newFx();
+    defer fx.deinit(testing.allocator);
+    try fx.expectPrints(
+        "(logior 2803 -1522451380466018558739214602550548092015541709088851)",
+        "-1522451380466018558739214602550548092015541709086721",
+    );
+}
+
 test "lognot is the complement on both sides of the boundary" {
     const fx = try newFx();
     defer fx.deinit(testing.allocator);

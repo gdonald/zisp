@@ -67,6 +67,8 @@ if [[ -z "$tally" ]]; then
 fi
 read -r _ registered passed failed <<<"$tally"
 ran=$((passed + failed))
+awk '/^Test .* failed$/ { report = 40 }
+     report > 0 { print; report-- }' <<<"$output"
 awk '/failures? with .* unexpected/ { show = 1 }
      show && !/^ANSI-SUITE/ { print }' <<<"$output"
 pct=$(awk -v p="$passed" -v t="$ran" 'BEGIN{ if (t > 0) printf "%.1f", 100*p/t; else print "0.0" }')

@@ -24,7 +24,7 @@ jobs:
 
       - uses: mlugg/setup-zig@v2
         with:
-          version: 0.17.0
+          version: 0.17.1
 
       - name: zig fmt --check
         run: zig fmt --check src tests build.zig build.zig.zon
@@ -94,7 +94,7 @@ jobs:
 
       - uses: mlugg/setup-zig@v2
         with:
-          version: 0.17.0
+          version: 0.17.1
 
       - name: zig build tests on aarch64-darwin
         run: zig build tests --summary all
