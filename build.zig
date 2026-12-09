@@ -241,6 +241,7 @@ pub fn build(b: *std.Build) void {
         .root_source_file = b.path("src/runtime.zig"),
         .target = target,
         .optimize = .ReleaseSafe,
+        .link_libc = !freestanding,
         .imports = &.{
             .{ .name = "build_options", .module = build_options_module },
         },
