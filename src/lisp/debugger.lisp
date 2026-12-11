@@ -143,6 +143,12 @@ here."
                      (format stream ";; No restart named ~a.~%" name))))
               (t (%debugger-evaluate input site-depth level stream)))))))
 
+(defun %failure-report (caught)
+  "The report of the condition CAUGHT stands for, or NIL when printing it
+fails."
+  (handler-case (princ-to-string (%coerce-caught caught))
+    (error () nil)))
+
 (defun %debug-top-level-failure (caught)
   "Enter the debugger for a failure that unwound to the REPL before one
 could be: a native's, or a condition re-signaled on the way out. True

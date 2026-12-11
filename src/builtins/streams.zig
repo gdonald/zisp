@@ -144,20 +144,39 @@ fn boundsOf(ev: *Evaluator, start: ?Value, end: ?Value, length: usize) Error!Bou
 
 // --- the standard stream variables ---
 
+/// `*terminal-io*` is the console, which reads standard input and writes
+/// standard output, and `*error-output*` writes standard error. The other
+/// standard streams are synonym streams for `*terminal-io*`.
 fn bindStandardStreams(ev: *Evaluator) !void {
-    const console = try ev.heap.allocStream(consoleStream());
+    var held = ev.heap.protect();
+    defer held.close();
+    const terminal = try ev.interner.intern("*TERMINAL-IO*");
+    try held.push(try ev.heap.allocStream(consoleStream()));
+    defineStandardStream(terminal, held.items()[0]);
+    try held.push(try ev.heap.allocStream(emptyStream(.console, .output)));
+    defineStandardStream(try ev.interner.intern("*ERROR-OUTPUT*"), held.items()[1]);
     for ([_][]const u8{
-        "*STANDARD-OUTPUT*", "*ERROR-OUTPUT*", "*TRACE-OUTPUT*",
-        "*QUERY-IO*",        "*TERMINAL-IO*",  "*DEBUG-IO*",
+        "*STANDARD-INPUT*", "*STANDARD-OUTPUT*", "*TRACE-OUTPUT*", "*QUERY-IO*", "*DEBUG-IO*",
     }) |n| {
-        const sym = symbol_mod.symbol(try ev.interner.intern(n));
-        sym.value_cell = console;
-        sym.special = true;
+        var synonym = emptyStream(.synonym, .io);
+        synonym.target = terminal;
+        defineStandardStream(try ev.interner.intern(n), try ev.heap.allocStream(synonym));
     }
-    const input = try ev.heap.allocStream(emptyStream(.string, .input));
-    const standard_input = symbol_mod.symbol(try ev.interner.intern("*STANDARD-INPUT*"));
-    standard_input.value_cell = input;
-    standard_input.special = true;
+}
+
+fn defineStandardStream(name: Value, stream: Value) void {
+    const sym = symbol_mod.symbol(name);
+    sym.value_cell = stream;
+    sym.special = true;
+}
+
+/// The writer a console stream writes to: standard error for the one
+/// `*error-output*` holds, where the host gave one.
+pub fn consoleWriter(ev: *Evaluator, s: *Stream) Error!*std.Io.Writer {
+    if (s.direction == .output) {
+        if (ev.warn_out) |errors| return errors;
+    }
+    return ev.out orelse Error.NoOutputStream;
 }
 
 fn consoleStream() Stream {
@@ -558,7 +577,7 @@ fn flushStreamFn(p: *anyopaque, args: []const Value) Error!Value {
     if (args.len > 1) return Error.WrongArgCount;
     const s = try streamOf(ev, if (args.len == 1) args[0] else null, .output);
     if (s.kind == .console) {
-        const out = ev.out orelse return Error.NoOutputStream;
+        const out = try consoleWriter(ev, s);
         out.flush() catch return Error.WriteFailed;
     }
     if (fs.available and s.kind == .file and s.is_open and writes(s)) {
@@ -758,6 +777,36 @@ fn expectOutput(s: *Stream) Error!void {
     }
 }
 
+/// Add the next line of the evaluator's console source to the console
+/// stream `s`. False when the source has no more, or there is no source.
+/// Text already read is dropped first.
+pub fn fillConsole(ev: *Evaluator, s: *Stream) Error!bool {
+    const source = ev.console_source orelse return false;
+    if (s.position >= s.input.len and s.pending == null) {
+        ev.console_buffer.clearRetainingCapacity();
+        s.input = ev.console_buffer.items;
+        s.position = 0;
+    }
+    const line = source.takeDelimiterInclusive('\n') catch |e| switch (e) {
+        error.EndOfStream, error.StreamTooLong => blk: {
+            const rest = source.buffered();
+            source.tossBuffered();
+            break :blk rest;
+        },
+        error.ReadFailed => return false,
+    };
+    if (line.len == 0) return false;
+    try ev.console_buffer.appendSlice(ev.allocator, line);
+    s.input = ev.console_buffer.items;
+    return true;
+}
+
+/// Whether a console stream has used all it holds and can read more.
+fn consoleDrained(ev: *Evaluator, s: *Stream) bool {
+    return s.kind == .console and ev.console_source != null and
+        s.pending == null and s.position >= s.input.len;
+}
+
 /// The next character, decoding the stream's external format. Null at the
 /// end of the input.
 fn nextChar(s: *Stream) ?u21 {
@@ -860,6 +909,7 @@ fn readChar(ev: *Evaluator, s: *Stream) Error!?u21 {
             return null;
         },
         else => {
+            if (consoleDrained(ev, s)) _ = try fillConsole(ev, s);
             syncRead(s);
             defer syncWrite(s);
             return nextChar(s);
@@ -881,6 +931,7 @@ fn peekChar(ev: *Evaluator, s: *Stream) Error!?u21 {
             return null;
         },
         else => {
+            if (consoleDrained(ev, s)) _ = try fillConsole(ev, s);
             syncRead(s);
             const before = s.position;
             const pending = s.pending;
@@ -970,7 +1021,7 @@ fn emit(ev: *Evaluator, s: *Stream, c: u21) Error!void {
         return @import("pprint.zig").recordText(ev, s, buf[0..n]);
     }
     if (s.kind == .console) {
-        const out = ev.out orelse return Error.NoOutputStream;
+        const out = try consoleWriter(ev, s);
         try printer.writeRawChar(out, c);
         ev.output_column = if (c == '\n') 0 else ev.output_column + 1;
         return;
@@ -1004,7 +1055,7 @@ pub fn emitBytes(ev: *Evaluator, s: *Stream, bytes: []const u8) Error!void {
         return;
     }
     if (s.kind == .console) {
-        const out = ev.out orelse return Error.NoOutputStream;
+        const out = try consoleWriter(ev, s);
         out.writeAll(bytes) catch return Error.WriteFailed;
         for (bytes) |b| {
             if (b == '\n') {

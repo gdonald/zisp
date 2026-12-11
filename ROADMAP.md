@@ -807,14 +807,14 @@ Each item below was reproduced with `zig-out/bin/zisp`. An item is done when a t
   - [x] 13.1.1. A `handler-bind` handler running `(return-from nil 1)` with no enclosing block segfaults: `(handler-bind ((error (lambda (c) (return-from nil 1)))) (block nil (error "x")))`. Acceptance: it signals `control-error`, as the same `return-from` in a plain lambda does
   - [x] 13.1.2. An FFI call with a wrong-type argument segfaults: `(strlen 1)` on a `:pointer` parameter and `(atoi 1)` on a `:string` parameter. Acceptance: each signals `type-error`
   - [x] 13.1.3. `(loop for i from 1 to 10 by 0 collect i)` and `... by -1 ...` run forever. Acceptance: a `by` step that is not a positive number signals `type-error`
-- [ ] 13.2. The command line and the REPL
-  - [ ] 13.2.1. An uncaught error in a script or `--eval` prints only the condition type, as `zisp: error: ProgramError` for `(error "Stock file is empty.")`. Acceptance: the condition's report is printed
-  - [ ] 13.2.2. `--eval '(load "nothing.lisp")'` reports `ProgramError` where `--load nothing.lisp` reports `FileError`. Acceptance: both report a `file-error` naming the file
-  - [ ] 13.2.3. `printf '(quit 3)\n' | zisp; echo $?` prints 0, and 3 with `-q`. Acceptance: the REPL exits with the code `quit` was given, with or without `-q`
-  - [ ] 13.2.4. The REPL reads all of stdin before it evaluates anything and prints no prompt. Acceptance: at a terminal each form is evaluated and printed after its line is entered, and a prompt is printed before each read
-  - [ ] 13.2.5. A script starting with `#!/usr/bin/env zisp` fails with `ReaderError`. Acceptance: a first line starting with `#!` is skipped, and a script with it runs when made executable
-  - [ ] 13.2.6. `*standard-input*` is an empty string stream: `printf 'a\nb\n' | zisp script.lisp` reads nothing, `(read-line)` under `--batch` signals end of file, and `y-or-n-p` cannot read piped input. Acceptance: `*standard-input*` reads the process's stdin
-  - [ ] 13.2.7. `*error-output*` writes to stdout, and the six standard stream variables hold one console stream rather than synonym streams. Acceptance: `*error-output*` writes to stderr, and `(synonym-stream-symbol *standard-output*)` returns a symbol
+- [x] 13.2. The command line and the REPL
+  - [x] 13.2.1. An uncaught error in a script or `--eval` prints only the condition type, as `zisp: error: ProgramError` for `(error "Stock file is empty.")`. Acceptance: the condition's report is printed
+  - [x] 13.2.2. `--eval '(load "nothing.lisp")'` reports `ProgramError` where `--load nothing.lisp` reports `FileError`. Acceptance: both report a `file-error` naming the file
+  - [x] 13.2.3. `printf '(quit 3)\n' | zisp; echo $?` prints 0, and 3 with `-q`. Acceptance: the REPL exits with the code `quit` was given, with or without `-q`
+  - [x] 13.2.4. The REPL reads all of stdin before it evaluates anything and prints no prompt. Acceptance: at a terminal each form is evaluated and printed after its line is entered, and a prompt is printed before each read
+  - [x] 13.2.5. A script starting with `#!/usr/bin/env zisp` fails with `ReaderError`. Acceptance: a first line starting with `#!` is skipped, and a script with it runs when made executable
+  - [x] 13.2.6. `*standard-input*` is an empty string stream: `printf 'a\nb\n' | zisp script.lisp` reads nothing, `(read-line)` under `--batch` signals end of file, and `y-or-n-p` cannot read piped input. Acceptance: `*standard-input*` reads the process's stdin
+  - [x] 13.2.7. `*error-output*` writes to stdout, and the six standard stream variables hold one console stream rather than synonym streams. Acceptance: `*error-output*` writes to stderr, and `(synonym-stream-symbol *standard-output*)` returns a symbol
 - [ ] 13.3. Condition reports and slots
   - [ ] 13.3.1. Arithmetic, file, end-of-file and parse errors have no report: `(princ-to-string c)` gives `"#<DIVISION-BY-ZERO>"`, `"#<FILE-ERROR>"`, `"#<PARSE-ERROR>"`. Several `program-error`s print as `#<PROGRAM-ERROR>`. Acceptance: each prints a message naming what failed
   - [ ] 13.3.2. Index and bound errors (`(elt "abc" 5)`, `(subseq "abc" 1 10)`, `(find 3 '(1 2 3) :start 5)`) report "An argument is not of the type the function needs." without the value. An unknown `:external-format` such as `:ebcdic` reports the same. Acceptance: each report names the value and what was expected

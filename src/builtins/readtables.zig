@@ -375,6 +375,26 @@ pub fn onStream(ev: *Evaluator, given: ?Value, source: *Source) Error!Reader {
     return rd;
 }
 
+/// When the console ran out partway through a form, or before one began,
+/// give it the next line and start the read again from where it began.
+/// False when there is no more to give it.
+fn readMore(ev: *Evaluator, rd: *Reader) Error!bool {
+    const s = heap.asStream(rd.stream.?);
+    if (s.kind != .console or ev.console_source == null) return false;
+    if (!try streams.fillConsole(ev, s)) return false;
+    const preserve = rd.preserve_whitespace;
+    const recursive = rd.recursive;
+    const stream = rd.stream;
+    rd.source.* = Source.init(s.input[s.position..]);
+    rd.* = Reader.init(rd.source, ev.heap, ev.interner);
+    rd.preserve_whitespace = preserve;
+    rd.recursive = recursive;
+    rd.stream = stream;
+    rd.stream_base = s.position;
+    install(ev, rd);
+    return true;
+}
+
 pub fn finishOnStream(rd: *Reader) void {
     const s = heap.asStream(rd.stream.?);
     s.position = rd.stream_base + rd.source.idx;
@@ -392,7 +412,7 @@ fn readFrom(ev: *Evaluator, rd: *Reader) Error!?Value {
     var held = ev.heap.protect();
     defer held.close();
     try held.push(rd.stream.?);
-    const form = rd.read() catch |e| {
+    const form = readRefilling(ev, rd) catch |e| {
         finishOnStream(rd);
         // What follows a form a person typed that will not read cannot be
         // told apart from the rest of it, so the line is given up.
@@ -405,6 +425,19 @@ fn readFrom(ev: *Evaluator, rd: *Reader) Error!?Value {
     // it, so output picks up at the left margin.
     if (heap.asStream(rd.stream.?).kind == .console) ev.output_column = 0;
     return form;
+}
+
+/// Read a form, giving the console more lines while it holds only part
+/// of one, or none.
+fn readRefilling(ev: *Evaluator, rd: *Reader) reader_mod.ReaderError!?Value {
+    while (true) {
+        const got = rd.read() catch |e| {
+            if (e == error.EndOfInput and try readMore(ev, rd)) continue;
+            return e;
+        };
+        if (got == null and try readMore(ev, rd)) continue;
+        return got;
+    }
 }
 
 /// `(read &optional stream eof-error-p eof-value recursive-p)`, and

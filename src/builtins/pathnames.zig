@@ -184,7 +184,6 @@ fn designatorMismatch(ev: *Evaluator, datum: Value) Error {
         try ev.interner.intern("PATHNAME"),
         try ev.interner.intern("STRING"),
         try ev.interner.intern("FILE-STREAM"),
-        try ev.interner.intern("SYNONYM-STREAM"),
     });
     ev.error_datum = datum;
     return Error.TypeError;

@@ -98,6 +98,9 @@ pub fn build(b: *std.Build) void {
     run_step.dependOn(&run_cmd.step);
 
     // Test root lives in tests/all.zig and pulls in the rest of tests/ via comptime imports.
+    // The process tests run the zisp executable itself.
+    const exe_options = b.addOptions();
+    exe_options.addOptionPath("path", exe.getEmittedBin());
     const test_module = b.createModule(.{
         .root_source_file = b.path("tests/all.zig"),
         .target = target,
@@ -106,6 +109,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "zisp", .module = zisp_module },
             .{ .name = "cli", .module = cli_module },
             .{ .name = "build_options", .module = build_options_module },
+            .{ .name = "zisp_exe", .module = exe_options.createModule() },
         },
     });
     const tests = b.addTest(.{

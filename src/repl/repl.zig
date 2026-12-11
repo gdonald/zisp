@@ -33,6 +33,7 @@ const NativeError = eval_pkg.eval.Error;
 /// failures from the output writer.
 pub const Error = NativeError || std.Io.Writer.Error;
 
+const PROMPT = "* ";
 const ABORT_MSG = ";; Aborted.\n";
 
 pub const Repl = struct {
@@ -145,11 +146,15 @@ pub const Repl = struct {
 
         while (true) {
             try collect_mod.maybeCollect(&self.ev);
+            if (self.ev.console_source != null) try self.prompt();
             const form = readtables.readStreamForm(&self.ev, value.T) catch |e| {
                 try self.reportError("Reader", e);
                 return;
             };
-            const f = form orelse break;
+            const f = form orelse {
+                if (self.ev.console_source != null) try self.writeLine("\n");
+                break;
+            };
             self.rotateInput(f);
             const result = self.evalWithAbort(f) catch |e| {
                 if (e == error.Quit) return;
@@ -167,6 +172,14 @@ pub const Repl = struct {
             try self.rotateOutput(result);
             try self.printResult(result);
         }
+    }
+
+    /// Ask for the next form, at the left margin.
+    fn prompt(self: *Repl) Error!void {
+        if (self.ev.output_column != 0) try self.writeLine("\n");
+        try self.out.writeAll(PROMPT);
+        self.ev.output_column = PROMPT.len;
+        self.out.flush() catch return Error.WriteFailed;
     }
 
     /// The console stream, whose input `run` reads forms from.
@@ -187,6 +200,23 @@ pub const Repl = struct {
         const outcome = try self.ev.callFunction(debugger, &.{caught});
         self.ev.error_datum = .{ .raw = 0 };
         return !outcome.equalsRaw(value.NIL);
+    }
+
+    /// Write the report of the condition a failure that unwound to the
+    /// top level stands for, or the failure's name when it has none.
+    pub fn writeFailure(self: *Repl, e: anyerror, w: *std.Io.Writer) !void {
+        const caught = if (self.ev.error_condition.raw != 0)
+            self.ev.error_condition
+        else
+            try self.interner.internKeyword(@errorName(e));
+        self.ev.error_condition = .{ .raw = 0 };
+        const reporter = self.ev.env.lookupFunction(try self.interner.intern("%FAILURE-REPORT")).?;
+        const report = self.ev.callFunction(reporter, &.{caught}) catch value.NIL;
+        if (report.equalsRaw(value.NIL)) {
+            try w.writeAll(@errorName(e));
+        } else {
+            try printer.write(self.gpa, w, report, format.princSettings(&self.ev));
+        }
     }
 
     /// Read every form in `source`, evaluate each, and (when `print` is set)

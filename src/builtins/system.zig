@@ -102,7 +102,7 @@ fn formatFn(p: *anyopaque, args: []const Value) Error!Value {
     // designator T would be `*terminal-io*`.
     const stream = try streams.streamOf(ev, if (dest.equalsRaw(value.T)) value.NIL else dest, .output);
     if (stream.kind == .console) {
-        const out = ev.out orelse return Error.NoOutputStream;
+        const out = try streams.consoleWriter(ev, stream);
         _ = try format.run(ev, .{ .writer = out, .column = &ev.output_column }, ctrl, fmt_args);
         return value.NIL;
     }
@@ -172,7 +172,7 @@ fn formatTailFn(p: *anyopaque, args: []const Value) Error!Value {
     const stream = try streams.streamOf(ev, args[0], .output);
     var consumed: usize = 0;
     if (stream.kind == .console) {
-        const out = ev.out orelse return Error.NoOutputStream;
+        const out = try streams.consoleWriter(ev, stream);
         consumed = try format.run(ev, .{ .writer = out, .column = &ev.output_column }, ctrl, rest);
     } else {
         var aw = std.Io.Writer.Allocating.init(ev.allocator);
@@ -273,7 +273,7 @@ fn resolveLoadPath(ev: *Evaluator, path: []const u8) Error![]const u8 {
 /// truename. The driver's `--load` and `--script` handling use it.
 pub fn loadPath(ev: *Evaluator, path: []const u8) Error!void {
     const io = ev.io orelse return Error.FileError;
-    const truename = truenameOf(ev, io, path) catch return Error.FileError;
+    const truename = truenameOf(ev, io, path) catch return pathnames.fileFailure(ev, try ev.heap.allocString(path));
     defer ev.allocator.free(truename);
 
     var bindings = try PathVarBindings.bind(ev, "*LOAD-PATHNAME*", "*LOAD-TRUENAME*", path, truename);
@@ -303,6 +303,12 @@ fn loadFile(ev: *Evaluator, path: []const u8, truename: []const u8, print: bool)
     }
 
     var text = reader_mod.Source.init(source);
+    // A script's `#!` line names the program that runs it.
+    if (std.mem.startsWith(u8, source, "#!")) {
+        const end = std.mem.indexOfScalar(u8, source, '\n') orelse source.len;
+        text.idx = @min(end + 1, source.len);
+        text.line = 2;
+    }
     var rd = reader_mod.Reader.initFull(&text, ev.heap, ev.interner, try ev.sourcePositions(), try ev.keepSourceName(truename));
     return evalForms(ev, &rd, print);
 }

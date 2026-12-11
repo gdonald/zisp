@@ -59,6 +59,10 @@ fn runPlan(gpa: std.mem.Allocator, io: std.Io, plan: cli.Plan) !u8 {
     var stderr_writer = std.Io.File.Writer.initStreaming(std.Io.File.stderr(), io, &.{});
     repl.ev.warn_out = &stderr_writer.interface;
 
+    var in_buf: [4096]u8 = undefined;
+    var stdin_reader = std.Io.File.Reader.initStreaming(std.Io.File.stdin(), io, &in_buf);
+    repl.ev.console_source = &stdin_reader.interface;
+
     for (plan.ops) |op| {
         const result = switch (op) {
             .eval => |expr| repl.evalForms(expr, true),
@@ -67,7 +71,7 @@ fn runPlan(gpa: std.mem.Allocator, io: std.Io, plan: cli.Plan) !u8 {
         result catch |e| {
             if (e == error.Quit) break;
             try out.flush();
-            reportError(repl, e);
+            reportError(repl, io, e);
             return @backingInt(cli.ExitCode.user_error);
         };
     }
@@ -78,7 +82,7 @@ fn runPlan(gpa: std.mem.Allocator, io: std.Io, plan: cli.Plan) !u8 {
             repl.loadFile(path) catch |e| {
                 if (e != error.Quit) {
                     try out.flush();
-                    reportError(repl, e);
+                    reportError(repl, io, e);
                     return @backingInt(cli.ExitCode.user_error);
                 }
             };
@@ -92,7 +96,7 @@ fn runPlan(gpa: std.mem.Allocator, io: std.Io, plan: cli.Plan) !u8 {
 
     if (!plan.batch and plan.script == null) {
         if (!plan.quiet) try out.print("zisp {s}\n", .{cli.VERSION});
-        try runInteractive(gpa, io, repl, out);
+        try runInteractive(repl, out);
         if (repl.ev.quit_code) |code| {
             try out.flush();
             return code;
@@ -103,16 +107,13 @@ fn runPlan(gpa: std.mem.Allocator, io: std.Io, plan: cli.Plan) !u8 {
     return @backingInt(cli.ExitCode.success);
 }
 
-/// Print a failed batch op's error, naming the symbol when the evaluator
-/// recorded one for an unbound-variable or unbound-function failure.
-fn reportError(repl: *zisp.repl.Repl, e: anyerror) void {
-    const sym = repl.ev.error_symbol;
-    const named = (e == error.UnboundVariable or e == error.UnboundFunction) and sym.isSymbol();
-    if (named) {
-        cli.write("zisp: error: {s}: {s}\n", .{ @errorName(e), zisp.symbol.name(sym) });
-    } else {
-        cli.write("zisp: error: {s}\n", .{@errorName(e)});
-    }
+/// Print a failed batch op's condition report to stderr.
+fn reportError(repl: *zisp.repl.Repl, io: std.Io, e: anyerror) void {
+    var stderr_writer = std.Io.File.Writer.initStreaming(std.Io.File.stderr(), io, &.{});
+    const w = &stderr_writer.interface;
+    w.writeAll("zisp: error: ") catch return;
+    repl.writeFailure(e, w) catch w.writeAll(@errorName(e)) catch return;
+    w.writeAll("\n") catch return;
 }
 
 /// Bind `*command-line-arguments*` to a list of the script's arguments.
@@ -140,22 +141,17 @@ fn replMode(gpa: std.mem.Allocator, io: std.Io) !u8 {
     var stderr_writer = std.Io.File.Writer.initStreaming(std.Io.File.stderr(), io, &.{});
     repl.ev.warn_out = &stderr_writer.interface;
 
-    try runInteractive(gpa, io, repl, out);
+    var in_buf: [4096]u8 = undefined;
+    var stdin_reader = std.Io.File.Reader.initStreaming(std.Io.File.stdin(), io, &in_buf);
+    repl.ev.console_source = &stdin_reader.interface;
+
+    try runInteractive(repl, out);
     try out.flush();
-    return @backingInt(cli.ExitCode.success);
+    return repl.ev.quit_code orelse @backingInt(cli.ExitCode.success);
 }
 
-fn runInteractive(gpa: std.mem.Allocator, io: std.Io, repl: *zisp.repl.Repl, out: *std.Io.Writer) !void {
-    var read_buf: [4096]u8 = undefined;
-    var file_reader = std.Io.File.Reader.initStreaming(std.Io.File.stdin(), io, &read_buf);
-    var source_list: std.ArrayList(u8) = .empty;
-    defer source_list.deinit(gpa);
-    file_reader.interface.appendRemainingUnlimited(gpa, &source_list) catch |e| {
-        cli.write("zisp: read error: {s}\n", .{@errorName(e)});
-        return;
-    };
-
-    try repl.run(source_list.items);
+fn runInteractive(repl: *zisp.repl.Repl, out: *std.Io.Writer) !void {
+    try repl.run("");
     try out.flush();
 }
 

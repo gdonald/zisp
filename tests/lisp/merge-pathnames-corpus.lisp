@@ -156,3 +156,10 @@
 (eq (handler-case (write-to-string (make-pathname :name "a" :version :newest) :readably t)
       (print-not-readable () :signaled))
     :signaled)
+
+;; 31. A synonym stream for a stream with no file is not a pathname
+;; designator, and the type error does not list it as an expected type.
+(handler-case (progn (pathname-host *standard-input*) nil)
+  (type-error (c)
+    (and (eq (type-error-datum c) *standard-input*)
+         (not (typep (type-error-datum c) (type-error-expected-type c))))))

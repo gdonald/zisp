@@ -86,6 +86,12 @@ pub const Evaluator = struct {
     warn_out: ?*std.Io.Writer = null,
     // Filesystem access for `load`. Null where no file I/O is expected.
     io: ?std.Io = null,
+    /// Where the console stream reads more input once it has used what it
+    /// holds: standard input, a line at a time. Null leaves the console
+    /// with only what was put in it.
+    console_source: ?*std.Io.Reader = null,
+    /// The text the console stream reads from.
+    console_buffer: std.ArrayList(u8) = .empty,
     // Set by `quit` / `exit`; the driver reads it to choose the process exit
     // code after the in-flight `Quit` unwinds the evaluator.
     quit_code: ?u8 = null,
@@ -281,6 +287,7 @@ pub const Evaluator = struct {
         self.tagbody_stack.deinit(self.allocator);
         self.catch_stack.deinit(self.allocator);
         self.call_frames.deinit(self.allocator);
+        self.console_buffer.deinit(self.allocator);
         if (self.owned_positions) |table| {
             table.deinit();
             self.allocator.destroy(table);

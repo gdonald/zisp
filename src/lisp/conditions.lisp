@@ -147,7 +147,9 @@ anything else names a function of the condition and a stream."
 (define-condition end-of-file (stream-error) ())
 
 (define-condition file-error (error)
-  ((pathname :initarg :pathname :reader file-error-pathname)))
+  ((pathname :initarg :pathname :reader file-error-pathname))
+  (:report (lambda (condition stream)
+             (format stream "File error on ~A." (file-error-pathname condition)))))
 
 ;; A fasl written by a zisp whose format or instruction set this one
 ;; does not read.

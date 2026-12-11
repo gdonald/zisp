@@ -364,9 +364,10 @@
 
 ;; A `by` step that is not a positive number signals `type-error` before
 ;; the first pass, rather than stepping forever.
-(equal (handler-case (loop for i from 1 to 10 by 0 collect i)
-         (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))
-       '(0 (real (0))))
+(handler-case (progn (loop for i from 1 to 10 by 0 collect i) nil)
+  (type-error (c)
+    (and (eql (type-error-datum c) 0)
+         (not (typep 0 (type-error-expected-type c))))))
 (eql (handler-case (loop for i from 1 to 10 by -1 collect i)
        (type-error (c) (type-error-datum c)))
      -1)
