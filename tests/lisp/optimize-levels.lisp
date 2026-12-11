@@ -1,7 +1,7 @@
 ;; Every form here must evaluate to T.
 ;;
 ;; What each `optimize` quality changes in compiled code, read off
-;; `disassemble`'s listing. `docs/optimize-levels.md` says what each
+;; `disassemble`'s listing. https://zisp.org/docs/optimize-levels says what each
 ;; level does.
 
 (progn

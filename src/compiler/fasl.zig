@@ -1,5 +1,5 @@
 //! Binary fasls: what `compile-file` compiled, written so `load` can
-//! rebuild it without reading source. `docs/fasl-format.md` describes
+//! rebuild it without reading source. https://zisp.org/docs/fasl-format describes
 //! the layout.
 
 const std = @import("std");

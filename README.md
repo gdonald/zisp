@@ -52,16 +52,7 @@ zig build -Dfreestanding=true       # leave out the file system and the FFI
 
 ## Documentation
 
-- [docs/tagging.md](docs/tagging.md) — value representation
-- [docs/cli.md](docs/cli.md) — command-line interface
-- [docs/ansi-test.md](docs/ansi-test.md) — running the compliance suite
-- [docs/macros.md](docs/macros.md) - macro non-hygiene and gensym
-- [docs/gc.md](docs/gc.md) - the collector
-- [docs/printer.md](docs/printer.md) - the printer variables
-- [docs/ffi.md](docs/ffi.md) - calling C functions
-- [docs/wasm.md](docs/wasm.md) - the WebAssembly builds
-- [docs/wasm-interop.md](docs/wasm-interop.md) - calling JavaScript from Lisp
-- [docs/embedding.md](docs/embedding.md) - starting a session from Zig and supplying its memory
+The manual is at [zisp.org/docs](https://zisp.org/docs).
 
 ## License
 

@@ -799,6 +799,67 @@ zisp passes every test the suite runs with `:nil-vectors-are-strings` switched o
 
 ---
 
+Phase 13: Fix Bugs Found While Writing the Manual
+
+Each item below was reproduced with `zig-out/bin/zisp`. An item is done when a test under `tests/` runs the input shown and passes on the behavior given.
+
+- [x] 13.1. Crashes and hangs
+  - [x] 13.1.1. A `handler-bind` handler running `(return-from nil 1)` with no enclosing block segfaults: `(handler-bind ((error (lambda (c) (return-from nil 1)))) (block nil (error "x")))`. Acceptance: it signals `control-error`, as the same `return-from` in a plain lambda does
+  - [x] 13.1.2. An FFI call with a wrong-type argument segfaults: `(strlen 1)` on a `:pointer` parameter and `(atoi 1)` on a `:string` parameter. Acceptance: each signals `type-error`
+  - [x] 13.1.3. `(loop for i from 1 to 10 by 0 collect i)` and `... by -1 ...` run forever. Acceptance: a `by` step that is not a positive number signals `type-error`
+- [ ] 13.2. The command line and the REPL
+  - [ ] 13.2.1. An uncaught error in a script or `--eval` prints only the condition type, as `zisp: error: ProgramError` for `(error "Stock file is empty.")`. Acceptance: the condition's report is printed
+  - [ ] 13.2.2. `--eval '(load "nothing.lisp")'` reports `ProgramError` where `--load nothing.lisp` reports `FileError`. Acceptance: both report a `file-error` naming the file
+  - [ ] 13.2.3. `printf '(quit 3)\n' | zisp; echo $?` prints 0, and 3 with `-q`. Acceptance: the REPL exits with the code `quit` was given, with or without `-q`
+  - [ ] 13.2.4. The REPL reads all of stdin before it evaluates anything and prints no prompt. Acceptance: at a terminal each form is evaluated and printed after its line is entered, and a prompt is printed before each read
+  - [ ] 13.2.5. A script starting with `#!/usr/bin/env zisp` fails with `ReaderError`. Acceptance: a first line starting with `#!` is skipped, and a script with it runs when made executable
+  - [ ] 13.2.6. `*standard-input*` is an empty string stream: `printf 'a\nb\n' | zisp script.lisp` reads nothing, `(read-line)` under `--batch` signals end of file, and `y-or-n-p` cannot read piped input. Acceptance: `*standard-input*` reads the process's stdin
+  - [ ] 13.2.7. `*error-output*` writes to stdout, and the six standard stream variables hold one console stream rather than synonym streams. Acceptance: `*error-output*` writes to stderr, and `(synonym-stream-symbol *standard-output*)` returns a symbol
+- [ ] 13.3. Condition reports and slots
+  - [ ] 13.3.1. Arithmetic, file, end-of-file and parse errors have no report: `(princ-to-string c)` gives `"#<DIVISION-BY-ZERO>"`, `"#<FILE-ERROR>"`, `"#<PARSE-ERROR>"`. Several `program-error`s print as `#<PROGRAM-ERROR>`. Acceptance: each prints a message naming what failed
+  - [ ] 13.3.2. Index and bound errors (`(elt "abc" 5)`, `(subseq "abc" 1 10)`, `(find 3 '(1 2 3) :start 5)`) report "An argument is not of the type the function needs." without the value. An unknown `:external-format` such as `:ebcdic` reports the same. Acceptance: each report names the value and what was expected
+  - [ ] 13.3.3. `arithmetic-error-operation` and `arithmetic-error-operands` return NIL for `(/ 7 0)` and for a float overflow. Acceptance: they return the function and its arguments
+  - [ ] 13.3.4. An out-of-range integer FFI argument signals `type-error` whose `type-error-expected-type` is NIL. Acceptance: it is the C type's integer range
+  - [ ] 13.3.5. A caught `ext:fasl-version-error` returns NIL from `file-error-pathname`. Acceptance: it returns the fasl's pathname
+  - [ ] 13.3.6. `loop` syntax errors have the type `COMMON-LISP::%SIMPLE-PROGRAM-ERROR`, which `type-of` shows. Acceptance: `type-of` returns an exported condition type
+  - [ ] 13.3.7. `make-hash-table :weakness` signals a `program-error` with no message. Acceptance: the report names the unknown keyword
+- [ ] 13.4. Numbers and format
+  - [ ] 13.4.1. `(format nil "~2F" 0.5)` returns `".0"` and `(format nil "~2F" 0.7)` returns `"1.0"`. Acceptance: they return `".5"` and `".7"`
+  - [ ] 13.4.2. `(log (expt 10 400))` signals `floating-point-overflow`. Acceptance: it returns about 921.03, as SBCL does
+  - [ ] 13.4.3. `(log 0)` signals a plain `arithmetic-error`. Acceptance: it signals `division-by-zero`
+  - [ ] 13.4.4. `(/ 0.0 0.0)` signals `division-by-zero`. Acceptance: it signals `floating-point-invalid-operation`
+  - [ ] 13.4.5. `(make-random-state t)` seeds from the next draw of `*random-state*`, which starts from a fixed seed, so every run draws the same numbers. Acceptance: two processes calling `(random 1000000 (make-random-state t))` print different numbers
+  - [ ] 13.4.6. `alpha-char-p` returns NIL for U+01C6 and U+FB01, so `(string-capitalize "ǆemal")` returns `"ǆEmal"`. Acceptance: both are alphabetic, and capitalizing leaves the rest of the word lowercase
+- [ ] 13.5. The printer
+  - [ ] 13.5.1. Hash tables print as `#<heap-object ...>` through `prin1`, `print`, `~A` and the REPL. Acceptance: they print as `#<HASH-TABLE :TEST EQL :COUNT 0 ...>`
+  - [ ] 13.5.2. `(type-of (ext:make-weak-pointer "x"))` returns `ATOM`, and a weak pointer prints as `#<heap-object ...>`. Acceptance: `type-of` returns `EXT:WEAK-POINTER`, and the printed form names it
+  - [ ] 13.5.3. `*print-circle*` does not follow structure slots: a node whose `next` slot holds itself prints nested `#S(NODE ...)` down to `#<deep>`, and a structure shared through a slot gets no label. Acceptance: it prints `#1=#S(NODE :VALUE 1 :NEXT #1#)`
+  - [ ] 13.5.4. `*print-radix*` puts no marker on a ratio in base ten: `1/3` prints as `1/3`. Acceptance: it prints `#10r1/3`
+  - [ ] 13.5.5. When `*print-lines*` cuts output off, the last line keeps its trailing blank before ` ..`, as in `BETA  ..`. Acceptance: one space precedes ` ..`
+- [ ] 13.6. Structures
+  - [ ] 13.6.1. A `:read-only` slot can be written with `setf` on its accessor. Acceptance: there is no `setf` function for it, and the `setf` signals an error
+  - [ ] 13.6.2. A slot `:type` is not checked: `(make-bin :qty "many")` is accepted for an `integer` slot. Acceptance: at the default safety it signals `type-error`
+  - [ ] 13.6.3. `(documentation 'bin 'structure)` returns NIL when the `defstruct` has a docstring. Acceptance: it returns the docstring
+- [ ] 13.7. Streams and files
+  - [ ] 13.7.1. Opening an existing file for output with no `:if-exists` supersedes it. Acceptance: the default is `:error`, as the standard specifies for a pathname with no version
+  - [ ] 13.7.2. `(close out :abort t)` leaves a new output file on disk with its partial contents. Acceptance: a file the stream created is removed
+  - [ ] 13.7.3. `read-char` and `read-line` on an `(unsigned-byte 8)` stream return characters. Acceptance: they signal an error
+  - [ ] 13.7.4. `(read-byte in)` on a character stream reports `#<stream> is not of type STREAM.` Acceptance: the report says the stream is not a binary input stream
+  - [ ] 13.7.5. Invalid UTF-8 input decodes as Latin-1 without an error: bytes `104 105 255 10` read back as `"hiÿ"`. Acceptance: reading it signals a decoding error
+  - [ ] 13.7.6. `read` on an echo stream does not echo, where `read-char` and `read-line` do. Acceptance: `read` echoes the characters it consumes
+  - [ ] 13.7.7. `(logical-pathname-translations "SYS")` signals `file-error`. Acceptance: a `SYS` host is defined
+  - [ ] 13.7.8. `compile-file` on a file with a literal hash table (through `#.`) writes a text fasl containing `#<heap-object ...>` that fails to load with `reader-error`. Acceptance: the fasl loads and the table has the same entries
+- [ ] 13.8. EXT and the collector
+  - [ ] 13.8.1. With `*gc-verbose*` set, a collection that ends with more live bytes than it started with prints a wrapped reclaimed figure, such as `18446744073709466584 reclaimed`, from `before - live_bytes` in `src/eval/collect.zig`. Acceptance: the figure is never negative or wrapped
+  - [ ] 13.8.2. `(ext:save-image #p"stock.zimg")` signals `type-error`. Acceptance: it takes a pathname designator
+  - [ ] 13.8.3. `(ext:finalize obj 'note-closed)` signals `type-error`. Acceptance: it takes a function designator
+  - [ ] 13.8.4. `ext:quasiquote`, `ext:unquote` and `ext:unquote-splicing` are special forms that `special-operator-p` returns NIL for. Acceptance: it returns true for each
+- [ ] 13.9. WebAssembly
+  - [ ] 13.9.1. In the wasm build `(car 5)` reports "An argument is not of the type the function needs." where the native build reports "5 is not of type LIST." Acceptance: both builds report the same message
+  - [ ] 13.9.2. An unhandled error in the browser loader's `evaluate()` enters the debugger, which reads the rest of that text as debugger input, and `ok` stays true. Acceptance: `evaluate()` returns the error's report with `ok` false and the rest of the text unread
+
+---
+
 Compliance Tracking
 
 The ansi-test suite is roughly 720 `.lsp` files across 22 category directories. Per-phase targets, grounded in which categories are expected to pass:

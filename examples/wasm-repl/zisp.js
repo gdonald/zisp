@@ -1,6 +1,6 @@
 // Loads zisp built for wasm32-freestanding and evaluates text in it.
 // A classic script, so a page opened from disk can load it, and Node can
-// import it. docs/wasm-interop.md describes the `zisp_js_call` bridge.
+// import it. https://zisp.org/docs/wasm-interop describes the `zisp_js_call` bridge.
 
 globalThis.loadZisp = function loadZisp(wasmBytes) {
   const encoder = new TextEncoder();

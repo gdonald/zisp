@@ -391,6 +391,7 @@ or `warn`, the restarts are associated with the condition it signals."
 ;; Binding rather than pushing is what unwinds them: a non-local exit out
 ;; of the body restores the outer clusters with no cleanup of its own.
 (defvar *handler-clusters* nil)
+(defvar *%running-handler* nil)
 
 (defvar *break-on-signals* nil)
 
@@ -470,7 +471,8 @@ runs with only the clusters outside its own visible, so a condition it
 signals cannot reach it again."
   (do ((remaining *handler-clusters* (cdr remaining)))
       ((null remaining) nil)
-    (let ((*handler-clusters* (cdr remaining)))
+    (let ((*handler-clusters* (cdr remaining))
+          (*%running-handler* t))
       (dolist (entry (car remaining))
         (when (typep condition (car entry))
           (funcall (cdr entry) condition))))))

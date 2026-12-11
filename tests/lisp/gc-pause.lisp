@@ -20,7 +20,7 @@
 (defvar *gc-pause-working-set* 5000)
 (defvar *gc-pause-round* 20000)
 ;; What share of the time the program got the collector may take.
-;; `docs/perf-baseline.md` records where the number stands.
+;; https://zisp.org/docs/perf-baseline records where the number stands.
 (defvar *gc-pause-limit-percent* 5)
 
 (defun room-get (key plist)
@@ -80,7 +80,7 @@
 
 ;; What the run came to: microseconds in the collector, microseconds in
 ;; the program, the two together, and how many collections there were.
-;; `docs/perf-baseline.md` records the figures this line produces.
+;; https://zisp.org/docs/perf-baseline records the figures this line produces.
 (format t "GC-PAUSE ~d ~d ~d ~d~%" *gc-us* *mutator-us* *elapsed-us* *collections*)
 
 ;; Every collection landed in a bucket, so the histogram accounts for

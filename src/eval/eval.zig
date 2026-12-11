@@ -47,10 +47,10 @@ const AddressContext = struct {
 /// `frame` is the value frame the block's body runs in. A block that
 /// shadows another of its name pushes a frame of its own, so a closure made
 /// outside it cannot see it.
-const BlockEntry = struct { name: Value, id: u64, frame: ?*env_mod.Frame, owns_frame: bool };
+const BlockEntry = struct { name: Value, id: u64, frame: *env_mod.Frame };
 /// One saved value cell, restored when the establishing form unwinds.
 const DynamicEntry = struct { sym: Value, saved: Value };
-const TagbodyEntry = struct { body: Value, id: u64 };
+const TagbodyEntry = struct { body: Value, id: u64, frame: *env_mod.Frame };
 const CatchEntry = struct { tag: Value, id: u64 };
 
 /// One closure call in progress, innermost last. `chain_mark` is where
@@ -65,7 +65,7 @@ pub const CallFrame = struct {
 pub const GoTarget = struct { id: u64, pos: Value };
 
 /// The optimize qualities, each from 0 to 3, that compiled code is made
-/// with. `docs/optimize-levels.md` says what each level does.
+/// with. https://zisp.org/docs/optimize-levels says what each level does.
 pub const Policy = struct {
     speed: u2 = 1,
     safety: u2 = 1,
@@ -550,18 +550,23 @@ pub const Evaluator = struct {
     pub fn pushTagbody(self: *Evaluator, body: Value) Error!u64 {
         self.tagbody_counter += 1;
         const id = self.tagbody_counter;
-        try self.tagbody_stack.append(self.allocator, .{ .body = body, .id = id });
+        try self.tagbody_stack.ensureUnusedCapacity(self.allocator, 1);
+        const frame = try self.env.pushValueFrame();
+        self.tagbody_stack.appendAssumeCapacity(.{ .body = body, .id = id, .frame = frame });
         return id;
     }
 
     pub fn popTagbody(self: *Evaluator) void {
-        _ = self.tagbody_stack.pop();
+        const entry = self.tagbody_stack.pop() orelse return;
+        self.env.top_value = entry.frame.parent;
+        self.env.releaseFrame(entry.frame);
     }
 
     pub fn findTagbody(self: *const Evaluator, tag: Value) ?GoTarget {
         var i = self.tagbody_stack.items.len;
         while (i > 0) {
             i -= 1;
+            if (!self.inLexicalChain(self.tagbody_stack.items[i].frame)) continue;
             var cur = self.tagbody_stack.items[i].body;
             while (cur.isCons()) {
                 const elem = heap_mod.car(cur);
@@ -574,29 +579,21 @@ pub const Evaluator = struct {
         return null;
     }
 
+    /// Each block gets a value frame of its own, so only code written inside
+    /// the block has that frame in its lexical chain.
     pub fn pushBlock(self: *Evaluator, name: Value) Error!u64 {
         self.block_counter += 1;
         const id = self.block_counter;
-        // From the innermost out, where a block of the same name usually is.
-        var shadows = false;
-        var i = self.block_stack.items.len;
-        while (i > 0 and !shadows) {
-            i -= 1;
-            shadows = self.block_stack.items[i].name.equalsRaw(name);
-        }
         try self.block_stack.ensureUnusedCapacity(self.allocator, 1);
-        if (shadows) _ = try self.env.pushValueFrame();
-        self.block_stack.appendAssumeCapacity(.{ .name = name, .id = id, .frame = self.env.top_value, .owns_frame = shadows });
+        const frame = try self.env.pushValueFrame();
+        self.block_stack.appendAssumeCapacity(.{ .name = name, .id = id, .frame = frame });
         return id;
     }
 
     pub fn popBlock(self: *Evaluator) void {
         const entry = self.block_stack.pop() orelse return;
-        if (entry.owns_frame) {
-            const frame = entry.frame.?;
-            self.env.top_value = frame.parent;
-            self.env.releaseFrame(frame);
-        }
+        self.env.top_value = entry.frame.parent;
+        self.env.releaseFrame(entry.frame);
     }
 
     /// The innermost block named NAME whose frame is in the current lexical
@@ -611,8 +608,7 @@ pub const Evaluator = struct {
         return null;
     }
 
-    fn inLexicalChain(self: *const Evaluator, frame: ?*env_mod.Frame) bool {
-        const wanted = frame orelse return true;
+    fn inLexicalChain(self: *const Evaluator, wanted: *env_mod.Frame) bool {
         var current = self.env.top_value;
         while (current) |f| : (current = f.parent) {
             if (f == wanted) return true;
@@ -698,7 +694,14 @@ pub const Evaluator = struct {
         const interactive_cell = symbol_mod.symbol(interactive_sym).value_cell;
         const interactive = !interactive_cell.equalsRaw(value.NIL) and
             !interactive_cell.equalsRaw(value.SPECIAL_UNBOUND);
-        if (!handled and !interactive) return err;
+        // A failure inside a handler is recorded even with no handler left
+        // to take it, so the frames it unwinds through do not offer it to
+        // the handler that is running.
+        const running_sym = self.interner.intern("*%RUNNING-HANDLER*") catch return err;
+        const running_cell = symbol_mod.symbol(running_sym).value_cell;
+        const in_handler = !running_cell.equalsRaw(value.NIL) and
+            !running_cell.equalsRaw(value.SPECIAL_UNBOUND);
+        if (!handled and !interactive and !in_handler) return err;
         const coerce = self.env.lookupFunction(self.interner.intern("%COERCE-CAUGHT") catch return err) orelse return err;
         const run_handlers = self.env.lookupFunction(self.interner.intern("%RUN-HANDLERS") catch return err) orelse return err;
 

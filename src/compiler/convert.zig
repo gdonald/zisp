@@ -955,8 +955,8 @@ pub const Converter = struct {
         if (eql(u8, name, "MACROLET")) return self.convertMacrolet(args);
         if (eql(u8, name, "SYMBOL-MACROLET")) return self.convertSymbolMacrolet(args);
         if (eql(u8, name, "BLOCK")) return self.convertBlock(args);
-        if (eql(u8, name, "RETURN-FROM")) return self.convertReturnFrom(args, form);
-        if (eql(u8, name, "RETURN")) return self.convertReturnFrom(try self.ev.heap.allocCons(value.NIL, args), form);
+        if (eql(u8, name, "RETURN-FROM")) return self.convertReturnFrom(args);
+        if (eql(u8, name, "RETURN")) return self.convertReturnFrom(try self.ev.heap.allocCons(value.NIL, args));
         if (eql(u8, name, "TAGBODY")) return self.convertTagbody(args);
         if (eql(u8, name, "GO")) return self.convertGo(args, form);
         if (eql(u8, name, "CATCH")) return self.convertCatch(args);
@@ -1380,7 +1380,23 @@ pub const Converter = struct {
         return v;
     }
 
-    fn convertReturnFrom(self: *Converter, args: Value, form: Value) Error!*Node {
+    /// A `return-from` with no block of its name around it evaluates its
+    /// value form where it is, then signals `control-error`.
+    fn convertReturnFromNoBlock(self: *Converter, after: Value) Error!*Node {
+        var held = self.ev.heap.protect();
+        defer held.close();
+        try held.push(try self.ev.interner.intern("QUOTE"));
+        try held.push(try self.ev.interner.intern("CONTROL-ERROR"));
+        try held.push(try self.ev.interner.intern("ERROR"));
+        try held.push(try self.ev.heap.list(held.items()[0..2]));
+        try held.push(try self.ev.heap.list(held.items()[2..4]));
+        try held.push(try self.ev.interner.intern("PROGN"));
+        try held.push(if (after.isCons()) heap.car(after) else value.NIL);
+        try held.push(held.items()[4]);
+        return self.convert(try self.keep(try self.ev.heap.list(held.items()[5..8])));
+    }
+
+    fn convertReturnFrom(self: *Converter, args: Value) Error!*Node {
         if (!args.isCons()) return Error.BadArgList;
         const name = heap.car(args);
         if (!name.isSymbol()) return Error.TypeError;
@@ -1395,7 +1411,7 @@ pub const Converter = struct {
                 break;
             }
         }
-        const b = target orelse return self.node(.{ .interpret = try self.keep(form) });
+        const b = target orelse return self.convertReturnFromNoBlock(after);
         const value_node = if (after.isCons()) try self.convert(heap.car(after)) else try self.constant(value.NIL);
         const passes = self.crossing(.{ .block = b });
         if (passes.dynamic) {

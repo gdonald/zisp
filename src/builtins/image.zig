@@ -1,5 +1,5 @@
 //! Saved images: everything a session holds, written to a file a later
-//! session starts from. `docs/image-format.md` describes the layout.
+//! session starts from. https://zisp.org/docs/image-format describes the layout.
 
 const std = @import("std");
 const value = @import("../runtime/value.zig");

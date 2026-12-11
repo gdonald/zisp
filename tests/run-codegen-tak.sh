@@ -2,7 +2,7 @@
 #
 # Time TAK three ways: compiled to bytecode by zisp, and as C built with
 # `zig cc -O2`, once with tagged values checked on every operation and
-# once with plain integers. `docs/codegen-backend.md` records the
+# once with plain integers. https://zisp.org/docs/codegen-backend records the
 # figures and how long `zig cc` took to build the C.
 #
 #   ZISP=/path/to/zisp tests/run-codegen-tak.sh

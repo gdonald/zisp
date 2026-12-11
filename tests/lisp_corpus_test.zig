@@ -128,7 +128,7 @@ test "type declarations in compiled code" {
 
 test "foreign function interface" {
     const checked = try runCorpus("ffi", @embedFile("lisp/ffi-corpus.lisp"));
-    try testing.expectEqual(@as(u32, 35), checked);
+    try testing.expectEqual(@as(u32, 37), checked);
 }
 
 test "callbacks from C into Lisp" {
@@ -191,7 +191,12 @@ test "every kind of object survives an image round trip" {
 
 test "loop corpus" {
     const checked = try runCorpus("loop", @embedFile("lisp/loop-corpus.lisp"));
-    try testing.expectEqual(@as(u32, 203), checked);
+    try testing.expectEqual(@as(u32, 206), checked);
+}
+
+test "return-from and go reach only a block or tag written around them" {
+    const checked = try runCorpus("lexical-exits", @embedFile("lisp/lexical-exits.lisp"));
+    try testing.expectEqual(@as(u32, 8), checked);
 }
 
 test "do, dolist, dotimes and psetq corpus" {

@@ -8,7 +8,7 @@
 ;;;; through our parser to the same bit pattern SBCL stored.
 ;;;;
 ;;;; SBCL version is recorded by zig build CI; pinning is documented in
-;;;; docs/perf-baseline.md (Phase 0 docs scaffold).
+;;;; https://zisp.org/docs/perf-baseline.
 
 (defun single-bits (x)
   (declare (type single-float x))

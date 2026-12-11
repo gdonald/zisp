@@ -204,8 +204,11 @@ TYPE is one type for them all, or a tree of types shaped like PATTERN."
                    (:above `(<= ,counter ,end))
                    (t nil)))
            (tests (if test (list test) nil))
-           (sets (if variable (list (list variable counter)) nil)))
-      (%loop-spec (nreverse bindings) nil tests sets
+           (sets (if variable (list (list variable counter)) nil))
+           (step-check (and step
+                            `((unless (and (realp ,step) (plusp ,step))
+                                (error 'type-error :datum ,step :expected-type '(real (0))))))))
+      (%loop-spec (nreverse bindings) step-check tests sets
                   (list `(setq ,counter ,(if down `(- ,counter ,by) `(+ ,counter ,by))))
                   tests sets))))
 

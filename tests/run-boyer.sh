@@ -10,7 +10,7 @@
 #      collector is held against.
 #
 # The gate is on the first figure against the second: the generational
-# run may not be more than LIMIT percent slower. `docs/perf-baseline.md`
+# run may not be more than LIMIT percent slower. https://zisp.org/docs/perf-baseline
 # records where the numbers stand.
 #
 # Options:

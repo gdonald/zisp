@@ -192,9 +192,10 @@ structure or an array is a pointer to it."
 (defctype :uint64 :unsigned-long-long)
 
 (defun %foreign-argument (value type)
-  (if (and (member type '(:pointer :string)) (pointerp value))
-      (foreign-pointer-address value)
-      value))
+  (cond ((not (member type '(:pointer :string))) value)
+        ((pointerp value) (foreign-pointer-address value))
+        ((or (null value) (stringp value)) value)
+        (t (error 'type-error :datum value :expected-type '(or foreign-pointer string null)))))
 
 (defun %foreign-result (value type)
   (if (eq type :pointer) (make-pointer value) value))

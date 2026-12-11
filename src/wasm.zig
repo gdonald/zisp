@@ -3,7 +3,7 @@
 //! memory from `zisp_alloc`, calls `zisp_eval` on it, and reads what the
 //! evaluation printed from `zisp_output_ptr` and `zisp_output_len`.
 //! `js:call` calls back into the host through `zisp_js_call`, as
-//! `docs/wasm-interop.md` describes.
+//! https://zisp.org/docs/wasm-interop describes.
 
 const std = @import("std");
 const zisp = @import("zisp");

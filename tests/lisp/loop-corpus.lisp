@@ -361,3 +361,13 @@
              and count i into odd-count
              finally (return (list number-list odd-count)))
        '((1 3 5) 3))
+
+;; A `by` step that is not a positive number signals `type-error` before
+;; the first pass, rather than stepping forever.
+(equal (handler-case (loop for i from 1 to 10 by 0 collect i)
+         (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))
+       '(0 (real (0))))
+(eql (handler-case (loop for i from 1 to 10 by -1 collect i)
+       (type-error (c) (type-error-datum c)))
+     -1)
+(equal (loop for i from 0 below 1 by 1/4 collect i) '(0 1/4 1/2 3/4))

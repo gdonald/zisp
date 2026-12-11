@@ -120,3 +120,10 @@
     (foreign-free s)))
 (null (foreign-string-to-lisp (null-pointer)))
 (not (null (search "FOREIGN-POINTER #x10" (prin1-to-string (make-pointer 16)))))
+
+;; A `:pointer` or `:string` argument that is not a foreign pointer, a
+;; string or NIL signals `type-error` before C is called.
+(equal (handler-case (strlen 1)
+         (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))
+       '(1 (or foreign-pointer string null)))
+(eql (handler-case (atoi 1) (type-error (c) (type-error-datum c))) 1)

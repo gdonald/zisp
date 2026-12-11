@@ -178,7 +178,7 @@ pub const HELP_TEXT =
     \\    --image FILE        Start from an image ext:save-image wrote
     \\    --                  End of options
     \\
-    \\See docs/cli.md for the full reference.
+    \\See https://zisp.org/docs/cli for the full reference.
     \\
 ;
 
